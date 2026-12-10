@@ -158,7 +158,7 @@ transaction are all unique.
 unbalanced posting is refused. A second ledger transaction for the same bank event is
 refused by MySQL. The after-test check runs on every test and passes.
 
-#### 9. Virtual account check — ⬜
+#### 9. Virtual account check — ✅ DONE 2026-12-10
 
 The endpoint the bank calls before it accepts money for a virtual account number. It
 checks the signature, then answers whether the number belongs to a wallet, and writes

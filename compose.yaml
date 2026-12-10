@@ -24,6 +24,7 @@ services:
       DATABASE_URL: mysql+pymysql://root:root@mysql:3306/payments
       VA_PREFIX: PAYE
       BANK_IFSC: MOCK0000001
+      BANK_CALLBACK_SECRET: dev-bank-secret
     depends_on:
       mysql:
         condition: service_healthy

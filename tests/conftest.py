@@ -1,4 +1,8 @@
+import hashlib
+import hmac
+import json
 import os
+import time
 
 import pytest
 from alembic import command
@@ -8,6 +12,7 @@ from sqlalchemy import create_engine, text
 from payments_engine import create_app
 
 SERVER = "mysql+pymysql://root:root@127.0.0.1:3306"
+BANK_SECRET = "test-bank-secret"
 
 
 def fresh_database(name: str) -> str:
@@ -22,7 +27,7 @@ def fresh_database(name: str) -> str:
 def app():
     # Always payments_test, whatever the shell has set, so a test run cannot delete dev data.
     os.environ["DATABASE_URL"] = fresh_database("payments_test")
-    os.environ.update(VA_PREFIX="PAYE", BANK_IFSC="MOCK0000001")
+    os.environ.update(VA_PREFIX="PAYE", BANK_IFSC="MOCK0000001", BANK_CALLBACK_SECRET=BANK_SECRET)
     command.upgrade(Config("alembic.ini"), "head")
     return create_app()
 
@@ -41,6 +46,15 @@ def client(app):
 def acme(client) -> dict:
     """A signed-up business: its API key, virtual account number and IFSC."""
     return client.post("/signup", json={"name": "Acme"}).get_json()["data"]
+
+
+def post_from_bank(client, path: str, payload: dict, *, secret: str = BANK_SECRET, age: int = 0):
+    """Send a signed request, the way the bank does. age is how many seconds ago it was signed."""
+    body = json.dumps(payload)
+    timestamp = str(int(time.time()) - age)
+    signature = hmac.new(secret.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256).hexdigest()
+    headers = {"X-Bank-Timestamp": timestamp, "X-Bank-Signature": signature}
+    return client.post(path, data=body, headers=headers)
 
 
 def check_ledger_rules(conn) -> None:
