@@ -55,7 +55,7 @@ A Python 3.12 project with a Flask app factory, a `/healthz` endpoint, ruff and 
 **DoD:** pytest passes a test that calls `/healthz` and gets 200, and ruff reports
 nothing.
 
-#### 2. Docker Compose and migrations — ⬜
+#### 2. Docker Compose and migrations — ✅ DONE 2026-12-10
 
 A Dockerfile and a Compose file with `mysql` and `api`, plus an Alembic baseline.
 Migrations run as part of `docker compose up`.

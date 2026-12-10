@@ -1,0 +1,7 @@
+# A Windows .venv copied into the image would overwrite the Linux one.
+.venv
+.git
+.env
+**/__pycache__
+.pytest_cache
+.ruff_cache
