@@ -1,6 +1,6 @@
 # Signup and deposit
 
-**Status:** Slice 1 is in progress. Slices 2 and 3 have open questions, listed below, to
+**Status:** Slice 1 is built. Slices 2 and 3 have open questions, listed below, to
 settle before their bricks start.
 **Branch:** feature/signup-and-deposit
 **Started:** 2026-12-10
@@ -63,7 +63,7 @@ Migrations run as part of `docker compose up`.
 **DoD:** on a clean clone, `docker compose up` and then `curl localhost:8000/healthz`
 returns 200.
 
-#### 3. Test database and CI — ⬜
+#### 3. Test database and CI — ✅ DONE 2026-12-10
 
 A pytest fixture that points the app at a real MySQL test database, and a GitHub
 Actions workflow that runs lint and tests against a MySQL service.
