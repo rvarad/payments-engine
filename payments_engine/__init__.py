@@ -4,7 +4,7 @@ import uuid
 from flask import Flask, Response, g, request
 from sqlalchemy import create_engine
 
-from payments_engine.clients import signup
+from payments_engine.clients import signup, v1
 from payments_engine.logs import configure_logs
 from payments_engine.responses import register_error_handlers
 
@@ -19,6 +19,7 @@ def create_app() -> Flask:
     app.extensions["engine"] = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
     register_error_handlers(app)
     app.register_blueprint(signup)
+    app.register_blueprint(v1)
 
     @app.before_request
     def set_request_id() -> None:

@@ -2,13 +2,14 @@ import hashlib
 import secrets
 from typing import Annotated
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, abort, current_app, g, request
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 
 from payments_engine.responses import success
 
 signup = Blueprint("signup", __name__)
+v1 = Blueprint("v1", __name__, url_prefix="/v1")
 
 
 class SignupRequest(BaseModel):
@@ -51,4 +52,34 @@ def sign_up():
             "ifsc": current_app.config["BANK_IFSC"],
         },
         http_status=201,
+    )
+
+
+@v1.before_request
+def require_api_key() -> None:
+    auth = request.authorization
+    api_key = auth.token if auth and auth.type == "bearer" else None
+    if not api_key:
+        abort(401, "Send your API key as 'Authorization: Bearer <key>'.")
+    with current_app.extensions["engine"].connect() as conn:
+        g.client_id = conn.scalar(
+            text("SELECT id FROM clients WHERE api_key_hash = :hash"), {"hash": _hash_key(api_key)}
+        )
+    if g.client_id is None:
+        abort(401, "This API key is not valid.")
+
+
+@v1.get("/wallet")
+def get_wallet():
+    with current_app.extensions["engine"].connect() as conn:
+        wallet = conn.execute(
+            text(
+                "SELECT balance_paise, va_number FROM ledger_accounts"
+                " WHERE client_id = :client_id AND kind = 'WALLET'"
+            ),
+            {"client_id": g.client_id},
+        ).one()
+    return success(
+        "Wallet found.",
+        {"balance_paise": wallet.balance_paise, "virtual_account_number": wallet.va_number},
     )

@@ -135,7 +135,7 @@ prefix. The business and its wallet are saved in one transaction.
 **DoD:** a curl to the signup endpoint returns a key, a virtual account number and the
 IFSC. The database holds the key's hash, and the key itself appears nowhere in it.
 
-#### 7. API key auth and wallet balance — ⬜
+#### 7. API key auth and wallet balance — ✅ DONE 2026-12-10
 
 The API key check on `/v1` routes, and `GET /v1/wallet`.
 
