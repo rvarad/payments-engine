@@ -22,6 +22,7 @@ def fresh_database(name: str) -> str:
 def app():
     # Always payments_test, whatever the shell has set, so a test run cannot delete dev data.
     os.environ["DATABASE_URL"] = fresh_database("payments_test")
+    os.environ.update(VA_PREFIX="PAYE", BANK_IFSC="MOCK0000001")
     command.upgrade(Config("alembic.ini"), "head")
     return create_app()
 
@@ -34,6 +35,12 @@ def engine(app):
 @pytest.fixture
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture
+def acme(client) -> dict:
+    """A signed-up business: its API key, virtual account number and IFSC."""
+    return client.post("/signup", json={"name": "Acme"}).get_json()["data"]
 
 
 @pytest.fixture(autouse=True)

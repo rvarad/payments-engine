@@ -126,7 +126,7 @@ every deposit, by design.
 `EXTERNAL` account exists after each upgrade. A test shows MySQL refusing a negative
 wallet balance and accepting a negative `EXTERNAL` balance.
 
-#### 6. Signup endpoint — ⬜
+#### 6. Signup endpoint — ✅ DONE 2026-12-10
 
 A business signs up and gets back an API key, shown once, its wallet's virtual account
 number and the partner bank's IFSC. The platform makes the number under the bank's
