@@ -115,7 +115,7 @@ request and log line, and JSON logs.
 **DoD:** `curl localhost:8000/nope` returns the shared format with `NOT_FOUND`, and
 the matching log line carries the same request ID.
 
-#### 5. Clients and ledger accounts — ⬜
+#### 5. Clients and ledger accounts — ✅ DONE 2026-12-10
 
 A migration for `clients` and `ledger_accounts`, with unique virtual account numbers
 and a CHECK so a wallet balance never goes below zero. The same migration inserts the
