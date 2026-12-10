@@ -168,7 +168,7 @@ test 7).
 **DoD:** a signed request for a signed-up business's number gets a yes, and a number
 nobody has gets a no. A bad or stale signature gets a 401.
 
-#### 10. Virtual account credit callback — ⬜
+#### 10. Virtual account credit callback — ✅ DONE 2026-12-10
 
 `POST /bank/callbacks/va-credit`: check the signature, then record the event and
 credit the wallet in one transaction. Reply 200 only after the commit (spec tests 7
