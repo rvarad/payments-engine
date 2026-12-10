@@ -147,7 +147,7 @@ account number. With no key or a wrong key it returns 401 in the shared format.
 **When this slice is done:** money sent to a virtual account shows up in the wallet
 exactly once, and money sent to a number nobody has goes back to the sender.
 
-#### 8. Ledger — ⬜
+#### 8. Ledger — ✅ DONE 2026-12-10
 
 The `ledger_transactions`, `ledger_entries` and `bank_events` tables, the one ledger
 function that moves money, and a check after every test that the ledger rules hold

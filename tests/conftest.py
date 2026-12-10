@@ -43,11 +43,33 @@ def acme(client) -> dict:
     return client.post("/signup", json={"name": "Acme"}).get_json()["data"]
 
 
+def check_ledger_rules(conn) -> None:
+    broken = {
+        "balances that do not add up to zero": "SELECT SUM(balance_paise) FROM ledger_accounts"
+        " HAVING SUM(balance_paise) <> 0",
+        "wallets below zero": "SELECT id FROM ledger_accounts WHERE kind = 'WALLET' AND balance_paise < 0",
+        "transactions that do not add up to zero": "SELECT transaction_id FROM ledger_entries"
+        " GROUP BY transaction_id HAVING SUM(amount_paise) <> 0",
+        "balances that do not match their entries": "SELECT a.id, a.balance_paise FROM ledger_accounts a"
+        " LEFT JOIN ledger_entries e ON e.account_id = a.id"
+        " GROUP BY a.id HAVING a.balance_paise <> COALESCE(SUM(e.amount_paise), 0)",
+    }
+    for rule, query in broken.items():
+        rows = conn.execute(text(query)).all()
+        assert not rows, f"Ledger rule broken, {rule}: {rows}"
+
+
 @pytest.fixture(autouse=True)
-def clean_database(engine):
-    """Empty the database after each test, but keep the EXTERNAL account from the migration."""
+def check_ledger_then_clean_database(engine):
+    """After each test, check the ledger rules, then empty all but the EXTERNAL account."""
     yield
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM ledger_accounts WHERE kind = 'WALLET'"))
-        conn.execute(text("DELETE FROM clients"))
-        conn.execute(text("UPDATE ledger_accounts SET balance_paise = 0"))
+    try:
+        with engine.connect() as conn:
+            check_ledger_rules(conn)
+    finally:
+        with engine.begin() as conn:
+            for table in ("ledger_entries", "ledger_transactions", "bank_events"):
+                conn.execute(text(f"DELETE FROM {table}"))
+            conn.execute(text("DELETE FROM ledger_accounts WHERE kind = 'WALLET'"))
+            conn.execute(text("DELETE FROM clients"))
+            conn.execute(text("UPDATE ledger_accounts SET balance_paise = 0"))
