@@ -1,13 +1,29 @@
 import os
+import uuid
 
-from flask import Flask
+from flask import Flask, Response, g, request
 from sqlalchemy import create_engine
+
+from payments_engine.logs import configure_logs
+from payments_engine.responses import register_error_handlers
 
 
 def create_app() -> Flask:
+    configure_logs()
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
     # MySQL closes idle connections after 8 hours. pool_pre_ping replaces a dead one before use.
     app.extensions["engine"] = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+    register_error_handlers(app)
+
+    @app.before_request
+    def set_request_id() -> None:
+        g.request_id = uuid.uuid4().hex
+
+    @app.after_request
+    def log_request(response: Response) -> Response:
+        app.logger.info("%s %s %s", request.method, request.path, response.status_code)
+        return response
 
     @app.get("/healthz")
     def healthz():

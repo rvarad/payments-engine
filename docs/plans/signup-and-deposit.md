@@ -107,7 +107,7 @@ first push of this branch.
 **When this slice is done:** a business can sign up, get an API key, and read its
 empty wallet.
 
-#### 4. Response format and errors — ⬜
+#### 4. Response format and errors — ✅ DONE 2026-12-10
 
 The shared response format from the spec, error handlers, a request ID on every
 request and log line, and JSON logs.
