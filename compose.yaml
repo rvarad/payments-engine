@@ -29,5 +29,16 @@ services:
       mysql:
         condition: service_healthy
 
+  mock-bank:
+    build: .
+    # Threads, because one request can wait up to a minute for its retries.
+    command: ["gunicorn", "--bind", "0.0.0.0:9000", "--threads", "4", "mock_bank:create_app()"]
+    ports:
+      # Anyone who can reach this can create money, so only this machine can connect.
+      - "127.0.0.1:9000:9000"
+    environment:
+      ENGINE_URL: http://api:8000
+      BANK_CALLBACK_SECRET: dev-bank-secret
+
 volumes:
   mysql-data:

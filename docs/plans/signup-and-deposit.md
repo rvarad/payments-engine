@@ -1,7 +1,7 @@
 # Signup and deposit
 
-**Status:** Slice 1 is done and CI is green. Slices 2 and 3 are being built together, for
-one review at the end.
+**Status:** All eleven bricks are built. Slices 2 and 3 wait for review, and CI has not run
+on them yet.
 **Branch:** feature/signup-and-deposit
 **Started:** 2026-12-10
 
@@ -179,7 +179,7 @@ leaves it at 1000000. The same UTR under a new event ID also leaves it at 100000
 logs a warning. A credit that fails partway leaves no event row behind, so a retry can
 still credit it. A bad or stale signature gets a 401 and changes nothing.
 
-#### 11. Thin mock bank — ⬜
+#### 11. Thin mock bank — ✅ DONE 2026-12-10
 
 The mock bank as its own service in Compose, with a signer. `POST /simulate/va-credit`
 calls the virtual account check first and sends the money back on a no. On a yes, it
