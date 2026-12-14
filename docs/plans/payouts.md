@@ -197,7 +197,7 @@ callback. Test account numbers make it reject a transfer, or accept it and fail 
 `GET /transfers/{reference}` then shows `SUCCESS` with a UTR, and shows `NOT_FOUND` for a
 reference the bank never got. A transfer to the "reject" account gets `REJECTED`.
 
-#### 9. Payout results — ⬜
+#### 9. Payout results — ✅ DONE 2026-12-14
 
 The one function that changes a payout's status. Each change names the statuses it may
 start from, so a late or repeated one changes nothing. A final status also moves the

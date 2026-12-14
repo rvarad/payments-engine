@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from flask import Blueprint, abort, current_app, g, request
 from pydantic import BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import Connection, Row, text
+from sqlalchemy import Connection, Row, bindparam, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
@@ -22,6 +22,15 @@ LIMITS = {
     "IMPS": (1, 5_00_000_00),  # up to ₹5 lakh
     "NEFT": (1, 1_00_00_000_00),  # up to ₹1 crore
     "RTGS": (2_00_000_00, 5_00_00_000_00),  # from ₹2 lakh up to ₹5 crore
+}
+
+
+# The statuses each change may start from. Anything else is late or repeated, and changes nothing.
+ALLOWED_FROM = {
+    "UNKNOWN": ("QUEUED",),
+    "SUBMITTED": ("UNKNOWN",),
+    "SUCCESS": ("UNKNOWN", "SUBMITTED"),
+    "FAILURE": ("UNKNOWN", "SUBMITTED"),
 }
 
 
@@ -137,3 +146,42 @@ def get_payout(reference_id: str):
     if row is None:
         abort(404, "No payout with this reference_id.")
     return _reply(row, "Payout found.", 200)
+
+
+def change_status(
+    conn: Connection, payout_id: int, to: str, *, utr: str | None = None, reason: str | None = None
+) -> bool:
+    """The only code that changes a payout's status. Returns False if the change did not apply.
+
+    A final status moves the money in the same transaction: out of the platform on SUCCESS, back
+    to the wallet on FAILURE. Runs inside the caller's transaction.
+    """
+    changed = conn.execute(
+        text(
+            "UPDATE payouts SET status = :to, utr = COALESCE(:utr, utr),"
+            " failure_reason = COALESCE(:reason, failure_reason)"
+            " WHERE id = :id AND status IN :allowed"
+        ).bindparams(bindparam("allowed", expanding=True)),
+        {"to": to, "utr": utr, "reason": reason, "id": payout_id, "allowed": list(ALLOWED_FROM[to])},
+    ).rowcount
+    if not changed or to not in ("SUCCESS", "FAILURE"):
+        return bool(changed)
+
+    payout = conn.execute(
+        text("SELECT client_id, amount_paise FROM payouts WHERE id = :id"), {"id": payout_id}
+    ).one()
+    if to == "SUCCESS":
+        to_account = conn.scalar(text("SELECT id FROM ledger_accounts WHERE kind = 'EXTERNAL'"))
+    else:
+        to_account = _account(conn, payout.client_id, "WALLET")
+    in_flight = _account(conn, payout.client_id, "IN_FLIGHT")
+    kind = "SETTLE" if to == "SUCCESS" else "RELEASE"
+    ledger.post(conn, kind, {in_flight: -payout.amount_paise, to_account: payout.amount_paise}, payout_id=payout_id)
+    return True
+
+
+def _account(conn: Connection, client_id: int, kind: str) -> int:
+    return conn.scalar(
+        text("SELECT id FROM ledger_accounts WHERE client_id = :client_id AND kind = :kind"),
+        {"client_id": client_id, "kind": kind},
+    )

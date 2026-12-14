@@ -106,6 +106,11 @@ def check_ledger_rules(conn) -> None:
         " a.balance_paise FROM ledger_accounts a LEFT JOIN payouts p ON p.client_id = a.client_id"
         " AND p.status IN ('QUEUED', 'UNKNOWN', 'SUBMITTED') WHERE a.kind = 'IN_FLIGHT'"
         " GROUP BY a.id HAVING a.balance_paise <> COALESCE(SUM(p.amount_paise), 0)",
+        # Every payout has its hold, a SUCCESS one also a settle, and a FAILURE one also a release.
+        "payouts whose money moves do not match their status": "SELECT p.id, p.status FROM payouts p"
+        " LEFT JOIN ledger_transactions t ON t.payout_id = p.id GROUP BY p.id, p.status"
+        " HAVING SUM(t.kind <=> 'HOLD') <> 1 OR SUM(t.kind <=> 'SETTLE') <> (p.status = 'SUCCESS')"
+        " OR SUM(t.kind <=> 'RELEASE') <> (p.status = 'FAILURE')",
     }
     for rule, query in broken.items():
         rows = conn.execute(text(query)).all()
