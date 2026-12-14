@@ -1,6 +1,7 @@
 # Payouts
 
-**Status:** Draft, waiting for review. Three choices for bricks 2 and 4 are still open.
+**Status:** Draft, waiting for review. The open questions below block bricks 1, 2, 4, 7
+and 8.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
@@ -21,6 +22,8 @@ wallet, even when the bank is slow, silent or repeats itself.
 - Cancelling a payout.
 - Batch payouts.
 - A limit on how many payouts one beneficiary gets.
+- Changing an encryption key. Each encrypted value records the version of the key that
+  made it, so a later change can still read old values.
 
 ## Decisions
 
@@ -29,6 +32,26 @@ wallet, even when the bank is slow, silent or repeats itself.
   business's.
 
 ## Open questions
+
+- **Brick 1** — one key or two? The keyed hash can use the encryption key, or a key of its
+  own.
+- **Brick 2** — are UPI IDs encrypted and masked like account numbers? A UPI ID often
+  contains a phone number.
+- **Brick 2** — what happens when a business adds the same account twice? Either it gets
+  back the beneficiary it already has (with a 409 if any detail differs), or it always gets
+  a 409. A business whose first reply got lost has no other way to learn the ID.
+- **Brick 4** — how is the balance checked? The hold itself can be the check, because
+  MySQL refuses to take a wallet below zero. Or the code reads the balance under a lock
+  first, then holds.
+- **Brick 4** — is a payout that is refused for lack of money saved? If not, the same
+  `reference_id` works once the wallet has the money. If it is saved as `FAILURE`, that
+  reference is used up.
+- **Bricks 4 and 8** — does a ledger transaction link to its payout? Without a link, it
+  can't be traced back to the payout. With one, MySQL can also refuse a second hold, or a
+  second final move, for one payout, the way it refuses a second credit for one bank event.
+- **Brick 7** — does the mock bank keep its transfers in memory or in a table? In memory,
+  a restart forgets them. A payout that is open at that moment then looks new to the
+  bank, so the worker sends it again and the bank pays it twice.
 
 ## Slices
 
@@ -39,8 +62,11 @@ the database shows no account numbers.
 
 #### 1. Encryption — ⬜
 
-Encrypts and decrypts a value with AES-256-GCM. It also makes a keyed hash of a value, so
-two copies of one account number can be matched without decrypting either.
+Encrypts and decrypts a value with AES-256-GCM, and stores each result with its key's
+version and its nonce. It also makes a keyed hash of a value, so two copies of one account
+number can be matched without decrypting either. The keys come from environment variables,
+like `BANK_CALLBACK_SECRET`. `cryptography` is already installed through PyMySQL; this
+brick adds it to `pyproject.toml` as a direct dependency.
 
 **DoD:** tests show that a value comes back unchanged, and that encrypting it twice gives
 two different results. A result that was changed, or made with another key, is refused.
@@ -49,8 +75,10 @@ two different results. A result that was changed, or made with another key, is r
 
 A migration for `beneficiaries`, `POST /v1/beneficiaries` and
 `GET /v1/beneficiaries/{id}`. A beneficiary is a bank account with an IFSC, or a UPI ID.
-Formats are checked, account numbers are encrypted, and replies show only the last 4
-digits.
+An IFSC must match `^[A-Z]{4}0[A-Z0-9]{6}$`, an account number must be 9 to 18 digits,
+and a UPI ID must look like `name@bank`. Account numbers are encrypted, and replies show
+only the last 4 digits. The keyed hash is unique per business, so it finds a second copy
+of the same account.
 
 **DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The database
 row holds no readable account number. Another business's key gets a 404 for that ID. A
@@ -64,8 +92,10 @@ payout stays `PENDING`, because nothing sends it yet.
 #### 3. In-flight accounts — ⬜
 
 Every business gets an in-flight account next to its wallet. New businesses get it at
-signup, and existing ones get it from a migration. Like a wallet, it never goes below
-zero.
+signup, and existing ones get it from a migration. The migration adds the new kind to
+`ledger_accounts` and widens the below-zero CHECK to in-flight accounts. The existing
+unique key on business and kind already allows only one per business. The test cleanup
+and the after-test check cover in-flight accounts too.
 
 **DoD:** a new signup has both accounts. A test runs the migration on a database that
 already has a business, and that business gets one too. MySQL refuses a second in-flight
@@ -73,10 +103,11 @@ account for the same business, and refuses a negative balance.
 
 #### 4. Payout request — ⬜
 
-A migration for `payouts`, and `POST /v1/payouts`. One transaction saves the payout as
-`QUEUED` and moves the money from the wallet to the in-flight account. After the commit,
-the reply is a 202 with `PENDING`. From here on, the after-test check also compares each
-in-flight account with the total of that business's unfinished payouts.
+A migration for `payouts`, and `POST /v1/payouts`. The amount is a whole number of paise
+above zero. One transaction saves the payout as `QUEUED` and moves the money from the
+wallet to the in-flight account. After the commit, the reply is a 202 with `PENDING`. From
+here on, the after-test check also compares each in-flight account with the total of that
+business's unfinished payouts.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing. So is a
@@ -93,7 +124,10 @@ gets a 409. Ten copies at the same moment make one payout, and all ten get its I
 
 #### 6. Limits and payout status — ⬜
 
-The limits for IMPS, NEFT, RTGS and UPI, and `GET /v1/payouts/{reference_id}`.
+The limits for each transfer type: UPI up to ₹1 lakh, IMPS up to ₹5 lakh, NEFT up to
+₹1 crore, and RTGS above ₹2 lakh up to ₹5 crore. UPI pays only UPI IDs, and the others
+pay only bank accounts. Also `GET /v1/payouts/{reference_id}`, which shows `PENDING`
+while the payout is `QUEUED`, `UNKNOWN` or `SUBMITTED`.
 
 **DoD:** an IMPS payout above ₹5 lakh is refused and holds nothing. So is a UPI payout to
 a bank account. The status endpoint shows `PENDING` for Acme's payout, and gives another
@@ -106,9 +140,12 @@ as long as the bank answers.
 
 #### 7. The bank's transfers — ⬜
 
-The mock bank gets `POST /transfers` and `GET /transfers/{reference}`. It pays each
-reference once, however often it's asked, and calls back later with the result. Test
-account numbers make it reject a transfer, or accept it and fail it later.
+The mock bank gets `POST /transfers`, which answers `ACCEPTED` or `REJECTED`, and
+`GET /transfers/{reference}`, which answers `NOT_FOUND`, `PROCESSING`, `SUCCESS` with a
+UTR, or `FAILED` with a reason. It pays each reference once, however often it's asked. It
+sends the result callback later from a background thread, because the bank's server has
+only 4 threads and no request may wait for a callback. Test account numbers make it
+reject a transfer, or accept it and fail it later.
 
 **DoD:** a curl sends the same transfer twice, and the bank pays it once.
 `GET /transfers/{reference}` then shows `SUCCESS` with a UTR, and shows `NOT_FOUND` for a
@@ -139,7 +176,8 @@ with 20 payouts send each one once.
 #### 10. Transfer result callback — ⬜
 
 `POST /bank/callbacks/transfer-status`: check the signature, then record the event and
-change the payout's status in one transaction.
+change the payout's status in one transaction. Transfer events go into `bank_events` with
+`credit_utr` empty, and the UTR is saved on the payout.
 
 **DoD:** with `docker compose up` running, a ₹5,000 payout ends as `SUCCESS` with a UTR.
 One to the "fail later" account ends as `FAILURE`, and the wallet gets its money back. The
@@ -153,10 +191,10 @@ doesn't answer or a worker crashes.
 
 #### 11. Status inquiry — ⬜
 
-The worker asks the bank about payouts that have been `UNKNOWN` or `SUBMITTED` for too
-long. It applies a final answer the way a callback would. If the bank is still working, it
-waits longer before it asks again. If the bank never got the transfer, it sends it again
-under the same payout ID.
+The worker asks the bank about payouts that have been `UNKNOWN` or `SUBMITTED` for more
+than about 30 seconds. It applies a final answer the way a callback would. If the bank is
+still working, it waits longer before it asks again. If the bank never got the transfer,
+it sends it again under the same payout ID.
 
 **DoD:** tests show that a payout the bank made without answering ends as `SUCCESS` and is
 sent once, and that one the bank never got is sent again and paid once. With
