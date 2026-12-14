@@ -184,7 +184,7 @@ it is refused and holds nothing. For example, RTGS takes ₹2,00,000 and refuses
 **When this slice is done:** a payout reaches the bank and ends as `SUCCESS` or `FAILURE`,
 as long as the bank answers.
 
-#### 8. The bank's transfers — ⬜
+#### 8. The bank's transfers — ✅ DONE 2026-12-14
 
 The mock bank gets `POST /transfers`, which answers `ACCEPTED` or `REJECTED`, and
 `GET /transfers/{reference}`, which answers `NOT_FOUND`, `PROCESSING`, `SUCCESS` with a

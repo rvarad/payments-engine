@@ -7,6 +7,7 @@ import pytest
 import mock_bank
 
 CREDIT_PATH = "/bank/callbacks/va-credit"
+TRANSFER_PATH = "/bank/callbacks/transfer-status"
 
 
 class Wire:
@@ -18,6 +19,7 @@ class Wire:
     def __init__(self, engine_client):
         self.engine_client = engine_client
         self.credits: list[tuple[dict, dict]] = []  # (event, headers)
+        self.transfer_events: list[dict] = []
         self.broken_credits: list = []
         self.check_fails_with = None
 
@@ -27,6 +29,8 @@ class Wire:
             self.credits.append((json.loads(content), headers))
             if self.broken_credits:
                 return self.broken_credits.pop(0)(lambda: self._deliver(path, content, headers))
+        elif path == TRANSFER_PATH:
+            self.transfer_events.append(json.loads(content))
         elif self.check_fails_with:
             return self.check_fails_with()
         return self._deliver(path, content, headers)
@@ -68,7 +72,21 @@ def wire(client, clock, monkeypatch):
 
 
 @pytest.fixture
-def bank(wire, monkeypatch):
+def later(monkeypatch):
+    """Holds the bank's background work. Call it to run that work now."""
+    jobs = []
+    monkeypatch.setattr("mock_bank.start_in_background", lambda work, *args: jobs.append((work, args)))
+
+    def run():
+        while jobs:
+            work, args = jobs.pop(0)
+            work(*args)
+
+    return run
+
+
+@pytest.fixture
+def bank(wire, later, monkeypatch):
     monkeypatch.setenv("ENGINE_URL", "http://engine")
     return mock_bank.create_app().test_client()
 
@@ -164,3 +182,85 @@ def test_an_event_sent_again_on_request_is_credited_once(bank, send_money, wire,
 
 def test_an_unknown_event_cannot_be_sent_again(bank):
     assert bank.post("/simulate/events/ev_nope/resend").status_code == 404
+
+
+def transfer_to(destination: str, reference: str = "1") -> dict:
+    return {
+        "reference": reference,
+        "amount_paise": 500_000,
+        "transfer_type": "IMPS",
+        "beneficiary_name": "Riya",
+        "account_number": destination,
+        "ifsc": "HDFC0001234",
+    }
+
+
+def test_the_same_transfer_sent_twice_is_paid_once(bank, later, wire):
+    first = bank.post("/transfers", json=transfer_to("1234506789"))
+    second = bank.post("/transfers", json=transfer_to("1234506789"))
+    assert [first.get_json(), second.get_json()] == [{"result": "ACCEPTED"}] * 2
+    assert bank.get("/transfers/1").get_json()["status"] == "PROCESSING"
+
+    later()
+
+    status = bank.get("/transfers/1").get_json()
+    assert status["status"] == "SUCCESS"
+    assert len(status["utr"]) == 12
+    record = bank.get("/simulate/transfers/1").get_json()
+    assert record["requests"] == 2
+    assert {event["event_id"] for event in wire.transfer_events} == {wire.transfer_events[0]["event_id"]}
+    assert wire.transfer_events[0] | {"event_id": None} == {
+        "event_id": None,
+        "reference": "1",
+        "status": "SUCCESS",
+        "utr": status["utr"],
+        "reason": None,
+    }
+
+
+def test_a_reference_the_bank_never_got_is_not_found(bank):
+    assert bank.get("/transfers/nope").get_json() == {
+        "reference": "nope",
+        "status": "NOT_FOUND",
+        "utr": None,
+        "reason": None,
+    }
+
+
+@pytest.mark.parametrize("destination", ["999999990001", "reject@mock"])
+def test_a_transfer_to_the_reject_account_is_rejected_and_never_paid(bank, later, wire, destination):
+    body = transfer_to(destination)
+    if "@" in destination:
+        body = {k: v for k, v in body.items() if k not in ("account_number", "ifsc")} | {"upi_id": destination}
+
+    assert bank.post("/transfers", json=body).get_json()["result"] == "REJECTED"
+    later()
+    assert bank.get("/transfers/1").get_json()["status"] == "REJECTED"
+    assert wire.transfer_events == []
+
+
+def test_a_transfer_to_the_fail_later_account_is_accepted_then_fails(bank, later, wire):
+    assert bank.post("/transfers", json=transfer_to("999999990002")).get_json() == {"result": "ACCEPTED"}
+    later()
+
+    status = bank.get("/transfers/1").get_json()
+    assert (status["status"], status["utr"]) == ("FAILED", None)
+    assert status["reason"]
+    assert wire.transfer_events[0]["status"] == "FAILED"
+
+
+def test_a_transfer_to_the_no_answer_account_is_made_without_an_answer_or_a_callback(bank, later, wire):
+    assert bank.post("/transfers", json=transfer_to("999999990003")).status_code == 504
+    later()
+
+    assert bank.get("/transfers/1").get_json()["status"] == "SUCCESS"
+    assert wire.transfer_events == []
+
+
+def test_the_result_callback_is_retried_like_a_credit(bank, later, wire, clock):
+    bank.post("/transfers", json=transfer_to("1234506789"))
+    later()
+
+    # The platform has no transfer callback yet, so every send gets a 404.
+    assert clock == [mock_bank.PROCESSING_SECONDS, *mock_bank.SEND_DELAYS]
+    assert len(wire.transfer_events) == len(mock_bank.SEND_DELAYS)
