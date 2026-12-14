@@ -1,6 +1,6 @@
 # Payouts
 
-**Status:** Draft, waiting for review. The open questions below block bricks 4 and 8.
+**Status:** Draft, waiting for review. The open question below blocks bricks 4 and 8.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
@@ -39,6 +39,11 @@ wallet, even when the bank is slow, silent or repeats itself.
 - **The same account added twice** — the business gets back the beneficiary it already
   has, or a 409 if any detail differs. A business whose first reply got lost can still
   learn the ID.
+- **How the balance is checked** — the hold is the check. `ledger.post` changes a wallet or
+  in-flight balance only if the result stays at or above zero, and raises `NotEnoughMoney`
+  when the update changes no row. Checking and holding are one statement, so no other
+  payout can take the money in between, and no code reads MySQL's error text. The CHECK
+  stays as the last guard.
 - **A payout refused for lack of money** — not saved. Its `reference_id` then works once
   the wallet has the money, and a refusal always means that nothing happened.
 - **Where the mock bank keeps its transfers** — in memory. Nothing in this plan restarts
@@ -46,9 +51,6 @@ wallet, even when the bank is slow, silent or repeats itself.
 
 ## Open questions
 
-- **Brick 4** — how is the balance checked? The hold itself can be the check, because
-  MySQL refuses to take a wallet below zero. Or the code reads the balance under a lock
-  first, then holds.
 - **Bricks 4 and 8** — does a ledger transaction link to its payout? Without a link, it
   can't be traced back to the payout. With one, MySQL can also refuse a second hold, or a
   second final move, for one payout, the way it refuses a second credit for one bank event.
@@ -100,12 +102,16 @@ payout stays `PENDING`, because nothing sends it yet.
 Every business gets an in-flight account next to its wallet. New businesses get it at
 signup, and existing ones get it from a migration. The migration adds the new kind to
 `ledger_accounts` and widens the below-zero CHECK to in-flight accounts. The existing
-unique key on business and kind already allows only one per business. The test cleanup
-and the after-test check cover in-flight accounts too.
+unique key on business and kind already allows only one per business. `ledger.post` gets
+the same rule in its update: a wallet or in-flight balance changes only if the result
+stays at or above zero. When the update changes no row, `ledger.post` raises
+`NotEnoughMoney`, so the ledger test that expects MySQL's error now expects that. The test
+cleanup and the after-test check cover in-flight accounts too.
 
 **DoD:** a new signup has both accounts. A test runs the migration on a database that
 already has a business, and that business gets one too. MySQL refuses a second in-flight
-account for the same business, and refuses a negative balance.
+account for the same business, and refuses a negative balance. A move that would take a
+wallet or an in-flight account below zero raises `NotEnoughMoney` and changes no balance.
 
 #### 4. Payout request — ⬜
 
@@ -114,10 +120,11 @@ A migration for `payouts`, and `POST /v1/payouts`. The request carries a `refere
 NEFT, RTGS or UPI) and a `purpose_message`. The migration creates the whole table,
 including the columns that later bricks fill in: the UTR, the failure reason, the number
 of attempts and the time of the next attempt. One transaction saves the payout as
-`QUEUED` and moves the money from the wallet to the in-flight account. After the commit,
-the reply is a 202 with `PENDING`. From here on, the after-test check also compares each
-in-flight account with the total of that business's unfinished payouts, and the test
-cleanup empties `payouts`.
+`QUEUED` and moves the money from the wallet to the in-flight account. If `ledger.post`
+raises `NotEnoughMoney`, the transaction rolls back, so the payout isn't saved either.
+After the commit, the reply is a 202 with `PENDING`. From here on, the after-test check
+also compares each in-flight account with the total of that business's unfinished
+payouts, and the test cleanup empties `payouts`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing, and its
