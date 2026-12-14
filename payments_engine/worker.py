@@ -15,8 +15,10 @@ log = logging.getLogger(__name__)
 
 # Seconds to wait for the bank. A slower answer counts as no answer.
 BANK_TIMEOUT = 10
-# Seconds after a send before the worker asks the bank what happened to the payout.
+# Seconds after a send before the worker asks the bank what happened to the payout. Each later
+# inquiry waits twice as long as the one before, up to MAX_INQUIRY_WAIT.
 INQUIRY_AFTER = 30
+MAX_INQUIRY_WAIT = 600
 
 PAYOUT_AND_BENEFICIARY = (
     "SELECT p.id, p.amount_paise, p.transfer_type, b.name, b.type, b.ifsc, b.destination"
@@ -86,6 +88,58 @@ def _send(engine: Engine, bank_url: str, key: bytes, payout: Row) -> None:
     log.info("Payout %s: the bank answered %s", payout.id, answer)
 
 
+def check_next(engine: Engine, bank_url: str, key: bytes) -> bool:
+    """Ask the bank about one payout whose inquiry is due. Returns False if none was due."""
+    with engine.connect() as conn:
+        candidates = conn.scalars(
+            text(
+                "SELECT id FROM payouts WHERE status IN ('UNKNOWN', 'SUBMITTED') AND next_attempt_at <= NOW(6)"
+                " ORDER BY next_attempt_at LIMIT 10"
+            )
+        ).all()
+    for payout_id in candidates:
+        with engine.begin() as conn:
+            # The claim: only one worker's update still finds the inquiry due. It also sets the
+            # next one, so a worker that dies during the call leaves the payout to be asked again.
+            # MySQL applies the assignments in order, so the wait uses the new attempts.
+            claimed = conn.execute(
+                text(
+                    "UPDATE payouts SET attempts = attempts + 1, next_attempt_at = NOW(6) + INTERVAL"
+                    " LEAST(:first * POW(2, attempts - 1), :max) SECOND"
+                    " WHERE id = :id AND status IN ('UNKNOWN', 'SUBMITTED') AND next_attempt_at <= NOW(6)"
+                ),
+                {"first": INQUIRY_AFTER, "max": MAX_INQUIRY_WAIT, "id": payout_id},
+            ).rowcount
+            if not claimed:
+                continue
+            payout = conn.execute(text(f"{PAYOUT_AND_BENEFICIARY} WHERE p.id = :id"), {"id": payout_id}).one()
+        _inquire(engine, bank_url, key, payout)
+        return True
+    return False
+
+
+def _inquire(engine: Engine, bank_url: str, key: bytes, payout: Row) -> None:
+    try:
+        response = httpx.get(f"{bank_url}/transfers/{payout.id}", timeout=BANK_TIMEOUT)
+        answer = response.json() if response.is_success else None
+    except (httpx.TransportError, ValueError):
+        answer = None
+    bank_status = answer.get("status") if answer else None
+
+    if bank_status == "NOT_FOUND":
+        # The bank never got it. The same reference again is safe: the bank pays a reference once.
+        log.warning("Payout %s: the bank never got it, so it is sent again", payout.id)
+        _send(engine, bank_url, key, payout)
+        return
+    with engine.begin() as conn:
+        if bank_status == "SUCCESS":
+            change_status(conn, payout.id, "SUCCESS", utr=answer["utr"])
+        elif bank_status == "FAILED":
+            change_status(conn, payout.id, "FAILURE", reason=answer.get("reason"))
+    # PROCESSING or no answer: nothing to do. The claim already set when to ask again.
+    log.info("Payout %s: the bank says %s", payout.id, bank_status or "nothing")
+
+
 def main() -> None:
     configure_logs()
     engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
@@ -93,7 +147,10 @@ def main() -> None:
     key = crypto.load_key(os.environ["ENCRYPTION_KEY"])
     log.info("Worker started")
     while True:
-        if not send_next(engine, bank_url, key):
+        # Both every time, so a long queue of new payouts never starves the inquiries.
+        sent = send_next(engine, bank_url, key)
+        checked = check_next(engine, bank_url, key)
+        if not (sent or checked):
             time.sleep(1)
 
 

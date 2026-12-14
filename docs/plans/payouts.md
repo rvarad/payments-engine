@@ -242,7 +242,7 @@ nothing.
 **When this slice is done:** every payout reaches a final status, even when the bank
 doesn't answer or a worker crashes.
 
-#### 12. Status inquiry — ⬜
+#### 12. Status inquiry — ✅ DONE 2026-12-14
 
 The worker asks the bank about payouts that have been `UNKNOWN` or `SUBMITTED` for more
 than about 30 seconds. It applies a final answer the way a callback would. If the bank is

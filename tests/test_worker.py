@@ -18,13 +18,15 @@ class Network:
     """Stands in for the network between the worker, the mock bank and the platform.
 
     Calls to http://bank go to the mock bank, and the bank's callbacks go to the platform.
-    Set bank_is_down to lose the next that many calls to the bank before they arrive.
+    Set bank_is_down to lose the next that many calls to the bank before they arrive, and
+    callbacks_are_lost to lose every callback.
     """
 
     def __init__(self, engine_client, bank_client):
         self.engine_client = engine_client
         self.bank_client = bank_client
         self.bank_is_down = 0
+        self.callbacks_are_lost = False
 
     def post(self, url, content=None, headers=None, timeout=None, json=None):
         parts = urlsplit(url)
@@ -33,6 +35,8 @@ class Network:
                 self.bank_is_down -= 1
                 raise httpx.ConnectTimeout("no answer")
             response = self.bank_client.post(parts.path, json=json)
+        elif self.callbacks_are_lost:
+            raise httpx.ConnectTimeout("no answer")
         else:
             response = self.engine_client.post(parts.path, data=content, headers=headers)
         return httpx.Response(response.status_code, content=response.data)
@@ -249,3 +253,134 @@ def test_a_payout_to_the_fail_later_account_ends_as_failure_and_the_wallet_gets_
     body = status(reference_id)
     assert (body["status"], body["data"]["failure_reason"]) == ("FAILURE", "The beneficiary account is closed.")
     assert balance(client, acme) == 1_000_000
+
+
+def make_inquiries_due(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE payouts SET next_attempt_at = NOW(6) - INTERVAL 1 SECOND WHERE next_attempt_at IS NOT NULL"))
+
+
+def check_all(engine) -> int:
+    make_inquiries_due(engine)
+    checked = 0
+    while worker.check_next(engine, BANK_URL, KEY):
+        checked += 1
+    return checked
+
+
+def bank_record(engine, network, reference_id) -> dict:
+    return network.bank_client.get(f"/simulate/transfers/{payout_id(engine, reference_id)}").get_json()
+
+
+def test_a_payout_the_bank_made_without_answering_ends_as_success_and_is_sent_once(
+    engine, network, later, ask_payout, status, client, acme
+):
+    reference_id = ask_payout("999999990003")
+    send_all(engine)
+    later()
+    assert db_status(engine, reference_id) == "UNKNOWN"
+
+    assert check_all(engine) == 1
+
+    body = status(reference_id)
+    assert body["status"] == "SUCCESS"
+    assert body["data"]["utr"] == bank_record(engine, network, reference_id)["utr"]
+    assert bank_record(engine, network, reference_id)["requests"] == 1
+    assert balance(client, acme) == 500_000
+
+
+def test_a_payout_the_bank_never_got_is_sent_again_and_paid_once(engine, network, later, ask_payout, status):
+    reference_id = ask_payout()
+    network.bank_is_down = 1
+    send_all(engine)
+    assert network.bank_client.get(f"/transfers/{payout_id(engine, reference_id)}").get_json()["status"] == "NOT_FOUND"
+
+    check_all(engine)
+    assert db_status(engine, reference_id) == "SUBMITTED"
+    later()
+
+    assert status(reference_id)["status"] == "SUCCESS"
+    assert bank_record(engine, network, reference_id)["requests"] == 1
+    assert check_all(engine) == 0
+
+
+def test_a_lost_callback_is_made_up_for_by_the_inquiry(engine, network, later, ask_payout, status, client, acme):
+    reference_id = ask_payout("999999990002")
+    network.callbacks_are_lost = True
+    send_all(engine)
+    later()
+    assert db_status(engine, reference_id) == "SUBMITTED"
+
+    check_all(engine)
+
+    assert status(reference_id)["status"] == "FAILURE"
+    assert balance(client, acme) == 1_000_000
+
+
+def test_a_payout_still_processing_is_asked_about_again_later_and_later(engine, network, ask_payout):
+    reference_id = ask_payout()
+    send_all(engine)
+
+    waits = []
+    for _ in range(3):
+        check_all(engine)
+        with engine.connect() as conn:
+            waits.append(
+                conn.scalar(
+                    text("SELECT TIMESTAMPDIFF(SECOND, NOW(6), next_attempt_at) FROM payouts WHERE reference_id = :r"),
+                    {"r": reference_id},
+                )
+            )
+
+    assert db_status(engine, reference_id) == "SUBMITTED"
+    assert [w // 10 * 10 for w in waits] == [50, 110, 230]  # about 60, 120 and 240 seconds
+
+
+def test_the_wait_between_inquiries_stops_growing_at_the_maximum(engine, network, ask_payout):
+    ask_payout()
+    send_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE payouts SET attempts = 20"))
+
+    check_all(engine)
+
+    with engine.connect() as conn:
+        wait = conn.scalar(text("SELECT TIMESTAMPDIFF(SECOND, NOW(6), next_attempt_at) FROM payouts"))
+    assert worker.MAX_INQUIRY_WAIT - 5 <= wait <= worker.MAX_INQUIRY_WAIT
+
+
+def test_an_inquiry_that_is_not_due_yet_waits(engine, network, ask_payout):
+    ask_payout()
+    send_all(engine)
+    assert worker.check_next(engine, BANK_URL, KEY) is False
+
+
+class Crash(BaseException):
+    """Stands in for the worker process dying. Not an Exception, so nothing catches it."""
+
+
+@pytest.mark.parametrize("bank_got_it", [False, True])
+def test_a_payout_whose_worker_died_during_the_bank_call_still_finishes_and_is_paid_once(
+    engine, network, later, ask_payout, status, monkeypatch, bank_got_it
+):
+    reference_id = ask_payout()
+
+    def die(url, **kwargs):
+        if bank_got_it:
+            network.post(url, **kwargs)
+        raise Crash
+
+    monkeypatch.setattr("httpx.post", die)
+    with pytest.raises(Crash):
+        worker.send_next(engine, BANK_URL, KEY)
+    assert db_status(engine, reference_id) == "UNKNOWN"
+
+    # A new worker starts.
+    monkeypatch.setattr("httpx.post", network.post)
+    assert send_all(engine) == 0
+    check_all(engine)
+    later()
+    check_all(engine)
+
+    assert status(reference_id)["status"] == "SUCCESS"
+    assert bank_record(engine, network, reference_id)["requests"] == 1
