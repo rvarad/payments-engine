@@ -1,6 +1,6 @@
 # Payouts
 
-**Status:** Draft, waiting for review. The open question below blocks bricks 4 and 8.
+**Status:** Draft, waiting for a final review. No open questions.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
@@ -48,12 +48,14 @@ wallet, even when the bank is slow, silent or repeats itself.
   the wallet has the money, and a refusal always means that nothing happened.
 - **Where the mock bank keeps its transfers** — in memory. Nothing in this plan restarts
   the bank, and the demo plan can add a table if it needs one.
+- **Ledger transactions name their payout** — each payout move carries the payout's ID,
+  the way a deposit's move carries its bank event's ID. MySQL computes a stage from the
+  kind, `HOLD` for a hold and `FINAL` for a settle or a release, and a unique key on the
+  payout and its stage allows one of each. A CHECK makes every payout move name its
+  payout, so none slips past the key. If the status check in code ever breaks, MySQL still
+  refuses a second final move.
 
 ## Open questions
-
-- **Bricks 4 and 8** — does a ledger transaction link to its payout? Without a link, it
-  can't be traced back to the payout. With one, MySQL can also refuse a second hold, or a
-  second final move, for one payout, the way it refuses a second credit for one bank event.
 
 ## Slices
 
@@ -119,18 +121,22 @@ A migration for `payouts`, and `POST /v1/payouts`. The request carries a `refere
 `beneficiary_id`, an `amount_paise` (a whole number above zero), a `transfer_type` (IMPS,
 NEFT, RTGS or UPI) and a `purpose_message`. The migration creates the whole table,
 including the columns that later bricks fill in: the UTR, the failure reason, the number
-of attempts and the time of the next attempt. One transaction saves the payout as
-`QUEUED` and moves the money from the wallet to the in-flight account. If `ledger.post`
-raises `NotEnoughMoney`, the transaction rolls back, so the payout isn't saved either.
-After the commit, the reply is a 202 with `PENDING`. From here on, the after-test check
-also compares each in-flight account with the total of that business's unfinished
-payouts, and the test cleanup empties `payouts`.
+of attempts and the time of the next attempt. It also gives `ledger_transactions` the
+payout link: a `payout_id` column, the stage column, the unique key and the CHECK.
+`ledger.post` takes a `payout_id`. One transaction saves the payout as `QUEUED` and moves
+the money from the wallet to the in-flight account. If `ledger.post` raises
+`NotEnoughMoney`, the transaction rolls back, so the payout isn't saved either. After the
+commit, the reply is a 202 with `PENDING`. From here on, the after-test check also
+compares each in-flight account with the total of that business's unfinished payouts, and
+the test cleanup empties `payouts`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing, and its
 `reference_id` goes through once the wallet has the money. A payout to another business's
 beneficiary is refused too. When two payouts at the same moment together exceed the
-balance, exactly one goes through.
+balance, exactly one goes through. Tests show that MySQL refuses a second hold for one
+payout, a release after its settle while other payouts are in flight, and a payout move
+without a payout ID.
 
 #### 5. Repeated requests — ⬜
 
@@ -176,7 +182,9 @@ reference the bank never got. A transfer to the "reject" account gets `REJECTED`
 The one function that changes a payout's status. Each change names the statuses it may
 start from, so a late or repeated one changes nothing. A final status also moves the
 money, in the same transaction: out of the platform on `SUCCESS`, back to the wallet on
-`FAILURE`.
+`FAILURE`. Both moves carry the payout's ID. From here on, the after-test check also
+matches each payout's moves to its status: an unfinished payout has only its hold, a
+`SUCCESS` one has a hold and a settle, and a `FAILURE` one has a hold and a release.
 
 **DoD:** tests show that `SUCCESS` empties the in-flight account and leaves the wallet
 alone, and that `FAILURE` gives the wallet its money back. A second result changes
