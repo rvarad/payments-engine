@@ -36,6 +36,9 @@ wallet, even when the bank is slow, silent or repeats itself.
   does one job, and the encryption key can change later without recomputing every hash.
 - **UPI IDs** — encrypted and masked like account numbers, because a UPI ID is often a
   phone number.
+- **What the keyed hash covers** — the IFSC and the account number together, because two
+  banks can give out the same account number. A UPI ID is hashed as it was sent, with its
+  case kept.
 - **The same account added twice** — the business gets back the beneficiary it already
   has, or a 409 if any detail differs. A business whose first reply got lost can still
   learn the ID.
@@ -56,6 +59,8 @@ wallet, even when the bank is slow, silent or repeats itself.
   refuses a second final move.
 
 ## Open questions
+
+None.
 
 ## Slices
 
@@ -84,13 +89,15 @@ A migration for `beneficiaries`, `POST /v1/beneficiaries` and
 An IFSC must match `^[A-Z]{4}0[A-Z0-9]{6}$`, an account number must be 9 to 18 digits,
 and a UPI ID must look like `name@bank`. Account numbers and UPI IDs are encrypted.
 Replies show only the last 4 digits of an account number, and only the last 4 characters
-before the `@` of a UPI ID, as in `XXXXXX3210@okbank`. The keyed hash is unique per
-business, so it finds a second copy of the same account. Adding it again returns the
+before the `@` of a UPI ID, as in `XXXXXX3210@okbank`. The keyed hash covers the IFSC and
+the account number together, or the UPI ID as it was sent. It is unique per business, so
+it finds a second copy of the same account. Adding it again returns the
 beneficiary that already exists, or a 409 if any detail differs. The test cleanup empties
 the new table.
 
 **DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The same
-curl again returns the same ID, and with another name it gets a 409. The database row
+curl again returns the same ID, and with another name it gets a 409. The same account
+number under another IFSC makes a new beneficiary. The database row
 holds no readable account number or UPI ID. Another business's key gets a 404 for that
 ID. A test shows that the full number appears in no reply and no log line.
 
@@ -107,8 +114,10 @@ signup, and existing ones get it from a migration. The migration adds the new ki
 unique key on business and kind already allows only one per business. `ledger.post` gets
 the same rule in its update: a wallet or in-flight balance changes only if the result
 stays at or above zero. When the update changes no row, `ledger.post` raises
-`NotEnoughMoney`, so the ledger test that expects MySQL's error now expects that. The test
-cleanup and the after-test check cover in-flight accounts too.
+`NotEnoughMoney`, so the ledger test that expects MySQL's error now expects that. An
+unknown account ID also matches no row and raises `NotEnoughMoney`; a comment in
+`ledger.post` says so, because only a bug in our own code can send one. The test cleanup
+and the after-test check cover in-flight accounts too.
 
 **DoD:** a new signup has both accounts. A test runs the migration on a database that
 already has a business, and that business gets one too. MySQL refuses a second in-flight
@@ -135,15 +144,18 @@ in flight, and a payout move without a payout ID.
 
 `POST /v1/payouts`. The request carries a `reference_id`, a `beneficiary_id`, an
 `amount_paise` (a whole number above zero), a `transfer_type` (IMPS, NEFT, RTGS or UPI)
-and a `purpose_message`. One transaction saves the payout as `QUEUED` and moves the money
-from the wallet to the in-flight account. If `ledger.post` raises `NotEnoughMoney`, the
-transaction rolls back, so the payout isn't saved either. After the commit, the reply is
-a 202 with `PENDING`.
+and a `purpose_message` (1 to 30 characters after trimming spaces). A `beneficiary_id`
+that belongs to another business gets a 404, the same as in
+`GET /v1/beneficiaries/{id}`. One transaction saves the payout as `QUEUED` and moves the
+money from the wallet to the in-flight account. If `ledger.post` raises `NotEnoughMoney`,
+the transaction rolls back, so the payout isn't saved either. After the commit, the reply
+is a 202 with `PENDING`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing, and its
 `reference_id` goes through once the wallet has the money. A payout to another business's
-beneficiary is refused too. When two payouts at the same moment together exceed the
+beneficiary gets a 404 and holds nothing. A `purpose_message` of 31 characters gets a 400
+and holds nothing. When two payouts at the same moment together exceed the
 balance, exactly one goes through.
 
 #### 6. Repeated requests — ⬜
