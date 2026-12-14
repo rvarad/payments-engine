@@ -3,12 +3,19 @@ from pydantic import ValidationError
 from werkzeug.exceptions import BadRequest, HTTPException
 
 
-def _body(status: str, response_code: str, message: str, data: dict | None) -> dict:
+def _body(
+    status: str,
+    response_code: str,
+    message: str,
+    data: dict | None,
+    transaction_id: int | None = None,
+    reference_id: str | None = None,
+) -> dict:
     return {
         "request_id": g.request_id,
-        # Payouts fill in these two. They are here now because every response has the same fields.
-        "transaction_id": None,
-        "reference_id": None,
+        # Only payout replies fill in these two. Every response has the same fields.
+        "transaction_id": transaction_id,
+        "reference_id": reference_id,
         "status": status,
         "response_code": response_code,
         "message": message,
@@ -16,8 +23,17 @@ def _body(status: str, response_code: str, message: str, data: dict | None) -> d
     }
 
 
-def success(message: str, data: dict | None = None, http_status: int = 200) -> tuple[dict, int]:
-    return _body("SUCCESS", "OK", message, data), http_status
+def success(
+    message: str,
+    data: dict | None = None,
+    http_status: int = 200,
+    *,
+    status: str = "SUCCESS",
+    transaction_id: int | None = None,
+    reference_id: str | None = None,
+) -> tuple[dict, int]:
+    """status is the request's result, or for a payout the payout's own status."""
+    return _body(status, "OK", message, data, transaction_id, reference_id), http_status
 
 
 def _http_error(error: HTTPException) -> Response:

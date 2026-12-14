@@ -9,6 +9,7 @@ from payments_engine.bank import bank
 from payments_engine.beneficiaries import beneficiaries
 from payments_engine.clients import signup, v1
 from payments_engine.logs import configure_logs
+from payments_engine.payouts import payouts
 from payments_engine.responses import register_error_handlers
 
 
@@ -26,6 +27,7 @@ def create_app() -> Flask:
     app.register_blueprint(signup)
     app.register_blueprint(v1)
     app.register_blueprint(beneficiaries)
+    app.register_blueprint(payouts)
     app.register_blueprint(bank)
 
     @app.before_request

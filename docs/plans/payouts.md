@@ -140,7 +140,7 @@ unfinished payouts, and the test cleanup empties `payouts` after `ledger_transac
 refuses a second hold for one payout, a release after its settle while other payouts are
 in flight, and a payout move without a payout ID.
 
-#### 5. Payout request — ⬜
+#### 5. Payout request — ✅ DONE 2026-12-14
 
 `POST /v1/payouts`. The request carries a `reference_id`, a `beneficiary_id`, an
 `amount_paise` (a whole number above zero), a `transfer_type` (IMPS, NEFT, RTGS or UPI)

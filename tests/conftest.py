@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 
 import pytest
 from alembic import command
@@ -63,6 +64,22 @@ RIYA = {"type": "BANK_ACCOUNT", "name": "Riya", "ifsc": "HDFC0001234", "account_
 def riya(client, acme) -> dict:
     """Acme's beneficiary Riya, a bank account."""
     return client.post("/v1/beneficiaries", json=RIYA, headers=auth(acme)).get_json()["data"]
+
+
+def fund(client, business: dict, amount_paise: int) -> None:
+    """Credit the business's wallet through the bank's credit callback."""
+    event_id = f"ev_{uuid.uuid4().hex}"
+    credit = {
+        "event_id": event_id,
+        "virtual_account_number": business["virtual_account_number"],
+        "amount_paise": amount_paise,
+        "bank_reference_number": event_id,
+    }
+    assert post_from_bank(client, "/bank/callbacks/va-credit", credit).status_code == 200
+
+
+def balance(client, business: dict) -> int:
+    return client.get("/v1/wallet", headers=auth(business)).get_json()["data"]["balance_paise"]
 
 
 def post_from_bank(client, path: str, payload: dict, *, secret: str = BANK_SECRET, age: int = 0):
