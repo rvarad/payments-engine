@@ -204,3 +204,82 @@ def test_ten_copies_at_the_same_moment_make_one_payout_and_all_get_its_id(
     assert len({r.get_json()["data"]["payout_id"] for r in responses}) == 1
     assert balance(client, acme) == 500_000
     assert count_payouts(engine) == 1
+
+
+@pytest.fixture
+def riya_upi(client, acme) -> dict:
+    body = {"type": "UPI", "name": "Riya", "upi_id": "9876543210@okbank"}
+    return client.post("/v1/beneficiaries", json=body, headers=auth(acme)).get_json()["data"]
+
+
+LIMIT_CASES = [
+    # (transfer type, amount in paise, accepted?)
+    ("UPI", 1_00_000_00, True),
+    ("UPI", 1_00_000_01, False),
+    ("IMPS", 5_00_000_00, True),
+    ("IMPS", 5_00_000_01, False),
+    ("NEFT", 1_00_00_000_00, True),
+    ("NEFT", 1_00_00_000_01, False),
+    ("RTGS", 2_00_000_00, True),
+    ("RTGS", 1_99_999_99, False),
+    ("RTGS", 5_00_00_000_00, True),
+    ("RTGS", 5_00_00_000_01, False),
+]
+
+
+@pytest.mark.parametrize(("transfer_type", "amount", "accepted"), LIMIT_CASES)
+def test_each_limit_allows_its_own_amount_and_refuses_one_paisa_more(
+    client, engine, acme, riya, riya_upi, transfer_type, amount, accepted
+):
+    fund(client, acme, 6_00_00_000_00)
+    beneficiary = riya_upi if transfer_type == "UPI" else riya
+    body = {
+        "reference_id": "p1",
+        "beneficiary_id": beneficiary["beneficiary_id"],
+        "amount_paise": amount,
+        "transfer_type": transfer_type,
+        "purpose_message": "Limit",
+    }
+
+    response = ask(client, acme, body)
+
+    assert response.status_code == (202 if accepted else 400)
+    assert balance(client, acme) == 6_00_00_000_00 - (amount if accepted else 0)
+
+
+def test_a_upi_payout_to_a_bank_account_is_refused_and_holds_nothing(client, engine, acme, acme_has_10000, payout):
+    response = ask(client, acme, payout | {"transfer_type": "UPI"})
+
+    assert response.status_code == 400
+    assert balance(client, acme) == 1_000_000
+    assert count_payouts(engine) == 0
+
+
+@pytest.mark.parametrize("transfer_type", ["IMPS", "NEFT", "RTGS"])
+def test_a_bank_transfer_to_a_upi_id_is_refused(client, acme, riya_upi, payout, transfer_type):
+    fund(client, acme, 3_00_000_00)
+    body = payout | {"beneficiary_id": riya_upi["beneficiary_id"], "transfer_type": transfer_type}
+    assert ask(client, acme, body | {"amount_paise": 2_00_000_00}).status_code == 400
+
+
+def test_a_upi_payout_to_a_upi_id_goes_through(client, acme, acme_has_10000, riya_upi, payout):
+    body = payout | {"beneficiary_id": riya_upi["beneficiary_id"], "transfer_type": "UPI"}
+    assert ask(client, acme, body).status_code == 202
+
+
+def test_the_status_endpoint_shows_pending_to_its_business_and_404_to_another(
+    client, engine, acme, acme_has_10000, payout
+):
+    created = ask(client, acme, payout).get_json()
+
+    for status in ("QUEUED", "UNKNOWN", "SUBMITTED"):
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE payouts SET status = :status"), {"status": status})
+        response = client.get(f"{URL}/salary-001", headers=auth(acme))
+        assert response.status_code == 200
+        body = response.get_json()
+        assert (body["status"], body["data"]) == ("PENDING", created["data"])
+
+    globex = client.post("/signup", json={"name": "Globex"}).get_json()["data"]
+    assert client.get(f"{URL}/salary-001", headers=auth(globex)).status_code == 404
+    assert client.get(f"{URL}/nope", headers=auth(acme)).status_code == 404

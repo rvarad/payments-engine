@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from flask import Blueprint, abort, current_app, g, request
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
@@ -16,6 +16,14 @@ payouts.before_request(require_api_key)
 
 UNFINISHED = ("QUEUED", "UNKNOWN", "SUBMITTED")
 
+# The smallest and largest amount, in paise, for each transfer type. Both ends are allowed.
+LIMITS = {
+    "UPI": (1, 1_00_000_00),  # up to ₹1 lakh
+    "IMPS": (1, 5_00_000_00),  # up to ₹5 lakh
+    "NEFT": (1, 1_00_00_000_00),  # up to ₹1 crore
+    "RTGS": (2_00_000_00, 5_00_00_000_00),  # from ₹2 lakh up to ₹5 crore
+}
+
 
 class InsufficientFunds(HTTPException):
     code = 422
@@ -28,6 +36,13 @@ class PayoutRequest(BaseModel):
     amount_paise: Annotated[int, Field(gt=0, strict=True)]
     transfer_type: Literal["IMPS", "NEFT", "RTGS", "UPI"]
     purpose_message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+
+    @model_validator(mode="after")
+    def check_limit(self) -> "PayoutRequest":
+        low, high = LIMITS[self.transfer_type]
+        if not low <= self.amount_paise <= high:
+            raise ValueError(f"A {self.transfer_type} payout must be from {low} to {high} paise")
+        return self
 
 
 def public_status(status: str) -> str:
@@ -81,8 +96,11 @@ def request_payout():
 
 def _save_and_hold(engine, payout: PayoutRequest):
     with engine.begin() as conn:
-        if find_beneficiary(conn, g.client_id, payout.beneficiary_id) is None:
+        beneficiary = find_beneficiary(conn, g.client_id, payout.beneficiary_id)
+        if beneficiary is None:
             abort(404, "No beneficiary with this ID.")
+        if (payout.transfer_type == "UPI") != (beneficiary.type == "UPI"):
+            abort(400, "UPI pays only UPI IDs, and IMPS, NEFT and RTGS pay only bank accounts.")
         payout_id = conn.execute(
             text(
                 "INSERT INTO payouts (client_id, reference_id, beneficiary_id, amount_paise,"
@@ -110,3 +128,12 @@ def _save_and_hold(engine, payout: PayoutRequest):
         row = _find(conn, g.client_id, payout.reference_id)
     # Out of the block, so the hold is saved before the business hears about it.
     return _reply(row, "Payout accepted.", 202)
+
+
+@payouts.get("/payouts/<reference_id>")
+def get_payout(reference_id: str):
+    with current_app.extensions["engine"].connect() as conn:
+        row = _find(conn, g.client_id, reference_id)
+    if row is None:
+        abort(404, "No payout with this reference_id.")
+    return _reply(row, "Payout found.", 200)

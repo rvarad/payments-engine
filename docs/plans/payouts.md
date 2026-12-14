@@ -166,7 +166,7 @@ details it gets a 409.
 **DoD:** the same curl twice makes one payout and one hold. With a different amount it
 gets a 409. Ten copies at the same moment make one payout, and all ten get its ID back.
 
-#### 7. Limits and payout status — ⬜
+#### 7. Limits and payout status — ✅ DONE 2026-12-14
 
 The limits for each transfer type: UPI up to ₹1 lakh, IMPS up to ₹5 lakh, NEFT up to
 ₹1 crore, and RTGS from ₹2 lakh up to ₹5 crore. Each limit allows its own amount, so RTGS
