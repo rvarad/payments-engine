@@ -1,6 +1,7 @@
 # Payouts
 
-**Status:** Draft, waiting for a final review. No open questions.
+**Status:** All twelve bricks are built, and steps 1 to 8 of "Done when" pass on a fresh
+clone. Waiting for review. CI has not run, because the branch is not pushed yet.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
