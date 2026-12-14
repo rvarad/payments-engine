@@ -124,7 +124,7 @@ already has a business, and that business gets one too. MySQL refuses a second i
 account for the same business, and refuses a negative balance. A move that would take a
 wallet or an in-flight account below zero raises `NotEnoughMoney` and changes no balance.
 
-#### 4. Payouts table and payout link — ⬜
+#### 4. Payouts table and payout link — ✅ DONE 2026-12-14
 
 A migration for `payouts`. It creates the whole table, including the columns that later
 bricks fill in: the UTR, the failure reason, the number of attempts and the time of the

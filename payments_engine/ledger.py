@@ -5,7 +5,13 @@ class NotEnoughMoney(Exception):
     """A move would take a wallet or an in-flight account below zero. Nothing was saved."""
 
 
-def post(conn: Connection, kind: str, amounts: dict[int, int], bank_event_id: str | None = None) -> None:
+def post(
+    conn: Connection,
+    kind: str,
+    amounts: dict[int, int],
+    bank_event_id: str | None = None,
+    payout_id: int | None = None,
+) -> None:
     """Move money between ledger accounts. This is the only code that changes a balance.
 
     amounts maps each account ID to its change in paise, and must add up to zero. Runs inside
@@ -36,8 +42,11 @@ def post(conn: Connection, kind: str, amounts: dict[int, int], bank_event_id: st
             raise NotEnoughMoney(f"Account {account_id} cannot go below zero")
 
     transaction_id = conn.execute(
-        text("INSERT INTO ledger_transactions (kind, bank_event_id) VALUES (:kind, :event_id)"),
-        {"kind": kind, "event_id": bank_event_id},
+        text(
+            "INSERT INTO ledger_transactions (kind, bank_event_id, payout_id)"
+            " VALUES (:kind, :event_id, :payout_id)"
+        ),
+        {"kind": kind, "event_id": bank_event_id, "payout_id": payout_id},
     ).lastrowid
     conn.execute(
         text(

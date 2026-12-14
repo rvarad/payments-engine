@@ -85,6 +85,10 @@ def check_ledger_rules(conn) -> None:
         "balances that do not match their entries": "SELECT a.id, a.balance_paise FROM ledger_accounts a"
         " LEFT JOIN ledger_entries e ON e.account_id = a.id"
         " GROUP BY a.id HAVING a.balance_paise <> COALESCE(SUM(e.amount_paise), 0)",
+        "in-flight accounts that do not match their unfinished payouts": "SELECT a.client_id,"
+        " a.balance_paise FROM ledger_accounts a LEFT JOIN payouts p ON p.client_id = a.client_id"
+        " AND p.status IN ('QUEUED', 'UNKNOWN', 'SUBMITTED') WHERE a.kind = 'IN_FLIGHT'"
+        " GROUP BY a.id HAVING a.balance_paise <> COALESCE(SUM(p.amount_paise), 0)",
     }
     for rule, query in broken.items():
         rows = conn.execute(text(query)).all()
@@ -100,9 +104,8 @@ def check_ledger_then_clean_database(engine):
             check_ledger_rules(conn)
     finally:
         with engine.begin() as conn:
-            for table in ("ledger_entries", "ledger_transactions", "bank_events"):
+            for table in ("ledger_entries", "ledger_transactions", "bank_events", "payouts", "beneficiaries"):
                 conn.execute(text(f"DELETE FROM {table}"))
-            conn.execute(text("DELETE FROM beneficiaries"))
             conn.execute(text("DELETE FROM ledger_accounts WHERE kind <> 'EXTERNAL'"))
             conn.execute(text("DELETE FROM clients"))
             conn.execute(text("UPDATE ledger_accounts SET balance_paise = 0"))

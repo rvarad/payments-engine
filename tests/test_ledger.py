@@ -35,7 +35,7 @@ def test_an_unbalanced_transaction_is_refused(engine, accounts):
 def test_a_move_that_would_take_an_account_below_zero_raises_and_changes_nothing(engine, accounts, kind):
     with engine.begin() as conn:
         ledger.post(conn, "FUNDING", {accounts["EXTERNAL"]: -500, accounts["WALLET"]: 500})
-        ledger.post(conn, "HOLD", {accounts["WALLET"]: -500, accounts["IN_FLIGHT"]: 500})
+        ledger.post(conn, "X", {accounts["WALLET"]: -500, accounts["IN_FLIGHT"]: 500})
 
     with pytest.raises(ledger.NotEnoughMoney), engine.begin() as conn:
         ledger.post(conn, "X", {accounts["EXTERNAL"]: 501, accounts[kind]: -501})
