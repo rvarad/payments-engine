@@ -55,7 +55,6 @@ def sign_up():
     )
 
 
-@v1.before_request
 def require_api_key() -> None:
     auth = request.authorization
     api_key = auth.token if auth and auth.type == "bearer" else None
@@ -67,6 +66,10 @@ def require_api_key() -> None:
         )
     if g.client_id is None:
         abort(401, "This API key is not valid.")
+
+
+# Each /v1 blueprint adds this check itself, because a blueprint's checks cover only its own routes.
+v1.before_request(require_api_key)
 
 
 @v1.get("/wallet")

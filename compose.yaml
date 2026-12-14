@@ -25,6 +25,9 @@ services:
       VA_PREFIX: PAYE
       BANK_IFSC: MOCK0000001
       BANK_CALLBACK_SECRET: dev-bank-secret
+      # Dev keys only: anyone with this file can read the dev database's account numbers.
+      ENCRYPTION_KEY: GtlV/0YSFsyVuMMw3kwQzGN/OfUeIbBqsM0aOYF6l3k=
+      HASH_KEY: vDMOke19UJ+F9HYf7UBjZcRKAAL/SnG/Az1yIhs2wiQ=
     depends_on:
       mysql:
         condition: service_healthy

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -13,6 +14,8 @@ from payments_engine import create_app
 
 SERVER = "mysql+pymysql://root:root@127.0.0.1:3306"
 BANK_SECRET = "test-bank-secret"
+ENCRYPTION_KEY = base64.b64encode(b"e" * 32).decode()
+HASH_KEY = base64.b64encode(b"h" * 32).decode()
 
 
 def fresh_database(name: str) -> str:
@@ -28,6 +31,7 @@ def app():
     # Always payments_test, whatever the shell has set, so a test run cannot delete dev data.
     os.environ["DATABASE_URL"] = fresh_database("payments_test")
     os.environ.update(VA_PREFIX="PAYE", BANK_IFSC="MOCK0000001", BANK_CALLBACK_SECRET=BANK_SECRET)
+    os.environ.update(ENCRYPTION_KEY=ENCRYPTION_KEY, HASH_KEY=HASH_KEY)
     command.upgrade(Config("alembic.ini"), "head")
     return create_app()
 
@@ -46,6 +50,19 @@ def client(app):
 def acme(client) -> dict:
     """A signed-up business: its API key, virtual account number and IFSC."""
     return client.post("/signup", json={"name": "Acme"}).get_json()["data"]
+
+
+def auth(business: dict) -> dict:
+    return {"Authorization": f"Bearer {business['api_key']}"}
+
+
+RIYA = {"type": "BANK_ACCOUNT", "name": "Riya", "ifsc": "HDFC0001234", "account_number": "1234506789"}
+
+
+@pytest.fixture
+def riya(client, acme) -> dict:
+    """Acme's beneficiary Riya, a bank account."""
+    return client.post("/v1/beneficiaries", json=RIYA, headers=auth(acme)).get_json()["data"]
 
 
 def post_from_bank(client, path: str, payload: dict, *, secret: str = BANK_SECRET, age: int = 0):
@@ -84,6 +101,7 @@ def check_ledger_then_clean_database(engine):
         with engine.begin() as conn:
             for table in ("ledger_entries", "ledger_transactions", "bank_events"):
                 conn.execute(text(f"DELETE FROM {table}"))
+            conn.execute(text("DELETE FROM beneficiaries"))
             conn.execute(text("DELETE FROM ledger_accounts WHERE kind = 'WALLET'"))
             conn.execute(text("DELETE FROM clients"))
             conn.execute(text("UPDATE ledger_accounts SET balance_paise = 0"))

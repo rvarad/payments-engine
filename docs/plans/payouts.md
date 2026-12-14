@@ -82,7 +82,7 @@ dependency.
 two different results. A result that was changed, or made with another key, is refused.
 The same value always gets the same hash.
 
-#### 2. Beneficiaries — ⬜
+#### 2. Beneficiaries — ✅ DONE 2026-12-14
 
 A migration for `beneficiaries`, `POST /v1/beneficiaries` and
 `GET /v1/beneficiaries/{id}`. A beneficiary is a bank account with an IFSC, or a UPI ID.
