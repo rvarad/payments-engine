@@ -78,7 +78,7 @@ A migration for `beneficiaries`, `POST /v1/beneficiaries` and
 An IFSC must match `^[A-Z]{4}0[A-Z0-9]{6}$`, an account number must be 9 to 18 digits,
 and a UPI ID must look like `name@bank`. Account numbers are encrypted, and replies show
 only the last 4 digits. The keyed hash is unique per business, so it finds a second copy
-of the same account.
+of the same account. The test cleanup empties the new table.
 
 **DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The database
 row holds no readable account number. Another business's key gets a 404 for that ID. A
@@ -103,11 +103,15 @@ account for the same business, and refuses a negative balance.
 
 #### 4. Payout request — ⬜
 
-A migration for `payouts`, and `POST /v1/payouts`. The amount is a whole number of paise
-above zero. One transaction saves the payout as `QUEUED` and moves the money from the
-wallet to the in-flight account. After the commit, the reply is a 202 with `PENDING`. From
-here on, the after-test check also compares each in-flight account with the total of that
-business's unfinished payouts.
+A migration for `payouts`, and `POST /v1/payouts`. The request carries a `reference_id`, a
+`beneficiary_id`, an `amount_paise` (a whole number above zero), a `transfer_type` (IMPS,
+NEFT, RTGS or UPI) and a `purpose_message`. The migration creates the whole table,
+including the columns that later bricks fill in: the UTR, the failure reason, the number
+of attempts and the time of the next attempt. One transaction saves the payout as
+`QUEUED` and moves the money from the wallet to the in-flight account. After the commit,
+the reply is a 202 with `PENDING`. From here on, the after-test check also compares each
+in-flight account with the total of that business's unfinished payouts, and the test
+cleanup empties `payouts`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing. So is a
@@ -125,13 +129,15 @@ gets a 409. Ten copies at the same moment make one payout, and all ten get its I
 #### 6. Limits and payout status — ⬜
 
 The limits for each transfer type: UPI up to ₹1 lakh, IMPS up to ₹5 lakh, NEFT up to
-₹1 crore, and RTGS above ₹2 lakh up to ₹5 crore. UPI pays only UPI IDs, and the others
-pay only bank accounts. Also `GET /v1/payouts/{reference_id}`, which shows `PENDING`
-while the payout is `QUEUED`, `UNKNOWN` or `SUBMITTED`.
+₹1 crore, and RTGS from ₹2 lakh up to ₹5 crore. Each limit allows its own amount, so RTGS
+takes exactly ₹2 lakh. UPI pays only UPI IDs, and the others pay only bank accounts. Also
+`GET /v1/payouts/{reference_id}`, which shows `PENDING` while the payout is `QUEUED`,
+`UNKNOWN` or `SUBMITTED`.
 
-**DoD:** an IMPS payout above ₹5 lakh is refused and holds nothing. So is a UPI payout to
-a bank account. The status endpoint shows `PENDING` for Acme's payout, and gives another
-business a 404 for it.
+**DoD:** for each type, a payout of exactly the limit goes through, and one paisa outside
+it is refused and holds nothing. For example, RTGS takes ₹2,00,000 and refuses
+₹1,99,999.99. A UPI payout to a bank account is refused too. The status endpoint shows
+`PENDING` for Acme's payout, and gives another business a 404 for it.
 
 ### Slice 3 — Sending the money
 
@@ -166,7 +172,9 @@ nothing, even when it says the opposite.
 
 A new service in Compose. It takes `QUEUED` payouts that no other worker has locked, marks
 them `UNKNOWN` and commits. Only then does it call the bank. An accepted payout becomes
-`SUBMITTED`, a rejected one becomes `FAILURE`, and one with no answer stays `UNKNOWN`.
+`SUBMITTED`, a rejected one becomes `FAILURE`, and one with no answer stays `UNKNOWN`. It
+finds the bank through a `BANK_URL` environment variable, `http://mock-bank:9000` in
+Compose.
 
 **DoD:** with `docker compose up` running, a payout becomes `SUBMITTED` on its own. One to
 the "reject" account becomes `FAILURE`, and the wallet gets its money back. Tests show
@@ -177,7 +185,7 @@ with 20 payouts send each one once.
 
 `POST /bank/callbacks/transfer-status`: check the signature, then record the event and
 change the payout's status in one transaction. Transfer events go into `bank_events` with
-`credit_utr` empty, and the UTR is saved on the payout.
+`credit_utr` empty, and the UTR goes into the payout's UTR column from brick 4.
 
 **DoD:** with `docker compose up` running, a ₹5,000 payout ends as `SUCCESS` with a UTR.
 One to the "fail later" account ends as `FAILURE`, and the wallet gets its money back. The
