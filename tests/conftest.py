@@ -78,7 +78,8 @@ def check_ledger_rules(conn) -> None:
     broken = {
         "balances that do not add up to zero": "SELECT SUM(balance_paise) FROM ledger_accounts"
         " HAVING SUM(balance_paise) <> 0",
-        "wallets below zero": "SELECT id FROM ledger_accounts WHERE kind = 'WALLET' AND balance_paise < 0",
+        "wallets or in-flight accounts below zero": "SELECT id FROM ledger_accounts"
+        " WHERE kind <> 'EXTERNAL' AND balance_paise < 0",
         "transactions that do not add up to zero": "SELECT transaction_id FROM ledger_entries"
         " GROUP BY transaction_id HAVING SUM(amount_paise) <> 0",
         "balances that do not match their entries": "SELECT a.id, a.balance_paise FROM ledger_accounts a"
@@ -102,6 +103,6 @@ def check_ledger_then_clean_database(engine):
             for table in ("ledger_entries", "ledger_transactions", "bank_events"):
                 conn.execute(text(f"DELETE FROM {table}"))
             conn.execute(text("DELETE FROM beneficiaries"))
-            conn.execute(text("DELETE FROM ledger_accounts WHERE kind = 'WALLET'"))
+            conn.execute(text("DELETE FROM ledger_accounts WHERE kind <> 'EXTERNAL'"))
             conn.execute(text("DELETE FROM clients"))
             conn.execute(text("UPDATE ledger_accounts SET balance_paise = 0"))

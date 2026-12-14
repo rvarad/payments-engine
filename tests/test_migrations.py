@@ -22,3 +22,19 @@ def test_migrations_go_up_down_and_up_again(monkeypatch):
 
     command.upgrade(config, "head")
     assert external_accounts() == 1
+
+
+def test_a_business_from_before_in_flight_accounts_gets_one(monkeypatch):
+    url = fresh_database("payments_migrations_test")
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config("alembic.ini")
+
+    command.upgrade(config, "0004")
+    with create_engine(url).begin() as conn:
+        conn.execute(text("INSERT INTO clients (name, api_key_hash, api_key_prefix) VALUES ('Old', 'h', 'x')"))
+        conn.execute(text("INSERT INTO ledger_accounts (client_id, kind, va_number) VALUES (LAST_INSERT_ID(), 'WALLET', 'VA1')"))
+    command.upgrade(config, "head")
+
+    with create_engine(url).connect() as conn:
+        kinds = conn.scalars(text("SELECT kind FROM ledger_accounts WHERE client_id IS NOT NULL")).all()
+    assert sorted(kinds) == ["IN_FLIGHT", "WALLET"]

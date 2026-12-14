@@ -23,8 +23,27 @@ def add_wallet(conn, name: str, va_number: str) -> int:
 
 def test_mysql_refuses_a_negative_wallet_balance(conn):
     wallet_id = add_wallet(conn, "Acme", "VA1")
-    with pytest.raises(DBAPIError, match="wallet_not_negative"):
+    with pytest.raises(DBAPIError, match="balance_not_negative"):
         conn.execute(text("UPDATE ledger_accounts SET balance_paise = -1 WHERE id = :id"), {"id": wallet_id})
+
+
+def test_a_signup_makes_a_wallet_and_an_in_flight_account(engine, acme):
+    with engine.connect() as conn:
+        kinds = conn.scalars(text("SELECT kind FROM ledger_accounts WHERE client_id IS NOT NULL")).all()
+    assert sorted(kinds) == ["IN_FLIGHT", "WALLET"]
+
+
+def test_mysql_refuses_a_negative_in_flight_balance(conn, engine, acme):
+    with pytest.raises(DBAPIError, match="balance_not_negative"):
+        conn.execute(text("UPDATE ledger_accounts SET balance_paise = -1 WHERE kind = 'IN_FLIGHT'"))
+
+
+def test_mysql_refuses_a_second_in_flight_account_for_one_business(conn, acme):
+    client_id = conn.scalar(text("SELECT id FROM clients"))
+    with pytest.raises(DBAPIError, match="Duplicate entry"):
+        conn.execute(
+            text("INSERT INTO ledger_accounts (client_id, kind) VALUES (:id, 'IN_FLIGHT')"), {"id": client_id}
+        )
 
 
 def test_mysql_accepts_a_negative_external_balance(conn):

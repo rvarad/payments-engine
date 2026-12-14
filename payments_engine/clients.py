@@ -43,6 +43,10 @@ def sign_up():
             ),
             {"client_id": client_id, "va_number": va_number},
         )
+        conn.execute(
+            text("INSERT INTO ledger_accounts (client_id, kind) VALUES (:client_id, 'IN_FLIGHT')"),
+            {"client_id": client_id},
+        )
 
     return success(
         "Signed up. Save the API key now: it is shown only once.",

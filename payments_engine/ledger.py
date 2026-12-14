@@ -1,6 +1,10 @@
 from sqlalchemy import Connection, text
 
 
+class NotEnoughMoney(Exception):
+    """A move would take a wallet or an in-flight account below zero. Nothing was saved."""
+
+
 def post(conn: Connection, kind: str, amounts: dict[int, int], bank_event_id: str | None = None) -> None:
     """Move money between ledger accounts. This is the only code that changes a balance.
 
@@ -17,10 +21,19 @@ def post(conn: Connection, kind: str, amounts: dict[int, int], bank_event_id: st
     # shortcut: every deposit locks the EXTERNAL row, so deposits run one at a time. Split
     # EXTERNAL into several accounts when that is too slow.
     for account_id in sorted(amounts):
-        conn.execute(
-            text("UPDATE ledger_accounts SET balance_paise = balance_paise + :amount WHERE id = :id"),
+        # Checking the balance and changing it in one statement means no other transaction can
+        # take the money in between. The balance CHECK in MySQL stays as the last guard.
+        updated = conn.execute(
+            text(
+                "UPDATE ledger_accounts SET balance_paise = balance_paise + :amount"
+                " WHERE id = :id AND (kind = 'EXTERNAL' OR balance_paise + :amount >= 0)"
+            ),
             {"id": account_id, "amount": amounts[account_id]},
         )
+        # SQLAlchemy counts matched rows, not changed ones. An unknown account ID also matches no
+        # row and lands here, but only a bug in our own code can send one.
+        if updated.rowcount == 0:
+            raise NotEnoughMoney(f"Account {account_id} cannot go below zero")
 
     transaction_id = conn.execute(
         text("INSERT INTO ledger_transactions (kind, bank_event_id) VALUES (:kind, :event_id)"),

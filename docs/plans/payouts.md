@@ -106,7 +106,7 @@ ID. A test shows that the full number appears in no reply and no log line.
 **When this slice is done:** a business can ask for a payout, and the money is held. The
 payout stays `PENDING`, because nothing sends it yet.
 
-#### 3. In-flight accounts — ⬜
+#### 3. In-flight accounts — ✅ DONE 2026-12-14
 
 Every business gets an in-flight account next to its wallet. New businesses get it at
 signup, and existing ones get it from a migration. The migration adds the new kind to
