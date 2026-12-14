@@ -210,10 +210,13 @@ matches each payout's moves to its status: an unfinished payout has only its hol
 alone, and that `FAILURE` gives the wallet its money back. A second result changes
 nothing, even when it says the opposite.
 
-#### 10. Worker — ⬜
+#### 10. Worker — ✅ DONE 2026-12-14
 
-A new service in Compose. It takes `QUEUED` payouts that no other worker has locked, marks
-them `UNKNOWN` and commits. Only then does it call the bank. An accepted payout becomes
+A new service in Compose. It reads a few `QUEUED` payout IDs without locks, then claims one
+by changing it from `QUEUED` to `UNKNOWN` by its ID, and commits. Only one worker's change
+still finds the payout `QUEUED`. (A `FOR UPDATE SKIP LOCKED` read was tried first: it locks
+every `QUEUED` entry of the status index and the gaps between them, and two workers
+deadlocked.) Only then does it call the bank. An accepted payout becomes
 `SUBMITTED`, a rejected one becomes `FAILURE`, and one with no answer stays `UNKNOWN`. It
 finds the bank through a `BANK_URL` environment variable, `http://mock-bank:9000` in
 Compose.

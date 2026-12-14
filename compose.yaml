@@ -43,5 +43,21 @@ services:
       ENGINE_URL: http://api:8000
       BANK_CALLBACK_SECRET: dev-bank-secret
 
+  worker:
+    build: .
+    command: ["python", "-m", "payments_engine.worker"]
+    # The api container runs the migrations, so the worker can start before the tables exist.
+    # It then fails, and Compose starts it again. A crash at any other time restarts it too.
+    restart: on-failure
+    environment:
+      DATABASE_URL: mysql+pymysql://root:root@mysql:3306/payments
+      BANK_URL: http://mock-bank:9000
+      ENCRYPTION_KEY: GtlV/0YSFsyVuMMw3kwQzGN/OfUeIbBqsM0aOYF6l3k=
+    depends_on:
+      mysql:
+        condition: service_healthy
+      api:
+        condition: service_started
+
 volumes:
   mysql-data:

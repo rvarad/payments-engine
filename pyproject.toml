@@ -19,6 +19,8 @@ package = false
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# A test that passes while one of its threads crashed has not passed.
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
 
 [dependency-groups]
 dev = [
