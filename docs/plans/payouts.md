@@ -56,7 +56,7 @@ digits.
 
 **DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The database
 row holds no readable account number. Another business's key gets a 404 for that ID. A
-test shows that the full number appears in no reply and no log line (spec test 11).
+test shows that the full number appears in no reply and no log line.
 
 ### Slice 2 — Asking for a payout
 
@@ -83,12 +83,12 @@ in-flight account with the total of that business's unfinished payouts.
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing. So is a
 payout to another business's beneficiary. When two payouts at the same moment together
-exceed the balance, exactly one goes through (spec test 2).
+exceed the balance, exactly one goes through.
 
 #### 5. Repeated requests — ⬜
 
 The same `reference_id` with the same details returns the original payout. With different
-details it gets a 409 (spec test 1).
+details it gets a 409.
 
 **DoD:** the same curl twice makes one payout and one hold. With a different amount it
 gets a 409. Ten copies at the same moment make one payout, and all ten get its ID back.
@@ -125,7 +125,7 @@ money, in the same transaction: out of the platform on `SUCCESS`, back to the wa
 
 **DoD:** tests show that `SUCCESS` empties the in-flight account and leaves the wallet
 alone, and that `FAILURE` gives the wallet its money back. A second result changes
-nothing, even when it says the opposite (spec test 8).
+nothing, even when it says the opposite.
 
 #### 9. Worker — ⬜
 
@@ -141,7 +141,7 @@ with 20 payouts send each one once.
 #### 10. Transfer result callback — ⬜
 
 `POST /bank/callbacks/transfer-status`: check the signature, then record the event and
-change the payout's status in one transaction (spec tests 5 and 6).
+change the payout's status in one transaction.
 
 **DoD:** with `docker compose up` running, a ₹5,000 payout ends as `SUCCESS` with a UTR.
 One to the "fail later" account ends as `FAILURE`, and the wallet gets its money back. The
@@ -161,8 +161,8 @@ waits longer before it asks again. If the bank never got the transfer, it sends 
 under the same payout ID.
 
 **DoD:** tests show that a payout the bank made without answering ends as `SUCCESS` and is
-sent once (spec test 3), and that one the bank never got is sent again and paid once (spec
-test 4). With `docker compose up` running, a payout to the "no answer" account ends as
+sent once, and that one the bank never got is sent again and paid once. With
+`docker compose up` running, a payout to the "no answer" account ends as
 `SUCCESS` on its own. Kill the worker during a bank call and start it again: that payout
 finishes too.
 
