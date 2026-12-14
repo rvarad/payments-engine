@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from flask import Blueprint, abort, current_app, g, request
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Connection, Row, text
+from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
 from payments_engine import ledger
@@ -62,8 +63,24 @@ def _find(conn: Connection, client_id: int, reference_id: str) -> Row | None:
 @payouts.post("/payouts")
 def request_payout():
     payout = PayoutRequest.model_validate_json(request.get_data())
+    engine = current_app.extensions["engine"]
+    try:
+        return _save_and_hold(engine, payout)
+    except IntegrityError:
+        # The unique key on the business and reference_id. A new connection, so the read sees the
+        # payout that the other request committed.
+        with engine.connect() as conn:
+            existing = _find(conn, g.client_id, payout.reference_id)
+        if existing is None:
+            raise
+    details = ("beneficiary_id", "amount_paise", "transfer_type", "purpose_message")
+    if any(getattr(existing, name) != getattr(payout, name) for name in details):
+        abort(409, "This reference_id is already used by a payout with other details.")
+    return _reply(existing, "This payout already exists.", 200)
 
-    with current_app.extensions["engine"].begin() as conn:
+
+def _save_and_hold(engine, payout: PayoutRequest):
+    with engine.begin() as conn:
         if find_beneficiary(conn, g.client_id, payout.beneficiary_id) is None:
             abort(404, "No beneficiary with this ID.")
         payout_id = conn.execute(

@@ -148,3 +148,59 @@ def test_many_payouts_at_the_same_moment_never_overdraw_the_wallet(app, client, 
 
 def test_no_key_gets_401(client, payout):
     assert client.post(URL, json=payout).status_code == 401
+
+
+def test_the_same_request_twice_makes_one_payout_and_one_hold(client, engine, acme, acme_has_10000, payout):
+    first = ask(client, acme, payout)
+    second = ask(client, acme, payout)
+
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert second.get_json()["data"] == first.get_json()["data"]
+    assert balance(client, acme) == 500_000
+    assert count_payouts(engine) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"amount_paise": 400_000}, {"transfer_type": "NEFT"}, {"purpose_message": "Bonus"}],
+)
+def test_the_same_reference_id_with_other_details_gets_409(client, acme, acme_has_10000, payout, change):
+    ask(client, acme, payout)
+
+    response = ask(client, acme, payout | change)
+    assert response.status_code == 409
+    assert balance(client, acme) == 500_000
+
+
+def test_the_same_reference_id_for_another_beneficiary_gets_409(client, acme, acme_has_10000, payout):
+    other = client.post("/v1/beneficiaries", json=RIYA | {"ifsc": "SBIN0005678"}, headers=auth(acme))
+    ask(client, acme, payout)
+
+    response = ask(client, acme, payout | {"beneficiary_id": other.get_json()["data"]["beneficiary_id"]})
+    assert response.status_code == 409
+
+
+def test_the_purpose_message_is_compared_after_trimming(client, acme, acme_has_10000, payout):
+    ask(client, acme, payout)
+    assert ask(client, acme, payout | {"purpose_message": "  Salary "}).status_code == 200
+
+
+def test_two_businesses_can_use_the_same_reference_id(client, acme, acme_has_10000, payout):
+    globex = client.post("/signup", json={"name": "Globex"}).get_json()["data"]
+    fund(client, globex, 1_000_000)
+    globex_riya = client.post("/v1/beneficiaries", json=RIYA, headers=auth(globex)).get_json()["data"]
+
+    assert ask(client, acme, payout).status_code == 202
+    assert ask(client, globex, payout | {"beneficiary_id": globex_riya["beneficiary_id"]}).status_code == 202
+
+
+def test_ten_copies_at_the_same_moment_make_one_payout_and_all_get_its_id(
+    app, client, engine, acme, acme_has_10000, payout
+):
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        responses = list(pool.map(lambda _: ask(app.test_client(), acme, payout), range(10)))
+
+    assert sorted(r.status_code for r in responses) == [200] * 9 + [202]
+    assert len({r.get_json()["data"]["payout_id"] for r in responses}) == 1
+    assert balance(client, acme) == 500_000
+    assert count_payouts(engine) == 1

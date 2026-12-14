@@ -158,7 +158,7 @@ beneficiary gets a 404 and holds nothing. A `purpose_message` of 31 characters g
 and holds nothing. When two payouts at the same moment together exceed the
 balance, exactly one goes through.
 
-#### 6. Repeated requests — ⬜
+#### 6. Repeated requests — ✅ DONE 2026-12-14
 
 The same `reference_id` with the same details returns the original payout. With different
 details it gets a 409.
