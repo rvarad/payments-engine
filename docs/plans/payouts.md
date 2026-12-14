@@ -226,7 +226,7 @@ the "reject" account becomes `FAILURE`, and the wallet gets its money back. Test
 that the database already says `UNKNOWN` when the bank is called, and that two workers
 with 20 payouts send each one once.
 
-#### 11. Transfer result callback — ⬜
+#### 11. Transfer result callback — ✅ DONE 2026-12-14
 
 `POST /bank/callbacks/transfer-status`: check the signature, then record the event and
 change the payout's status in one transaction. Transfer events go into `bank_events` with

@@ -222,3 +222,30 @@ def test_two_workers_with_20_payouts_send_each_one_once(client, engine, acme, as
 def payout_id(engine, reference_id: str) -> int:
     with engine.connect() as conn:
         return conn.scalar(text("SELECT id FROM payouts WHERE reference_id = :r"), {"r": reference_id})
+
+
+def test_a_sent_payout_ends_as_success_with_a_utr_when_the_bank_calls_back(
+    engine, network, later, ask_payout, status, client, acme
+):
+    reference_id = ask_payout()
+    send_all(engine)
+    later()
+
+    body = status(reference_id)
+    assert body["status"] == "SUCCESS"
+    assert len(body["data"]["utr"]) == 12
+    assert balance(client, acme) == 500_000
+
+
+def test_a_payout_to_the_fail_later_account_ends_as_failure_and_the_wallet_gets_its_money_back(
+    engine, network, later, ask_payout, status, client, acme
+):
+    reference_id = ask_payout("999999990002")
+    send_all(engine)
+    assert db_status(engine, reference_id) == "SUBMITTED"
+
+    later()
+
+    body = status(reference_id)
+    assert (body["status"], body["data"]["failure_reason"]) == ("FAILURE", "The beneficiary account is closed.")
+    assert balance(client, acme) == 1_000_000

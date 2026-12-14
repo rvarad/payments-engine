@@ -261,6 +261,6 @@ def test_the_result_callback_is_retried_like_a_credit(bank, later, wire, clock):
     bank.post("/transfers", json=transfer_to("1234506789"))
     later()
 
-    # The platform has no transfer callback yet, so every send gets a 404.
+    # No payout has the reference 1, so the platform answers every send with a 404.
     assert clock == [mock_bank.PROCESSING_SECONDS, *mock_bank.SEND_DELAYS]
     assert len(wire.transfer_events) == len(mock_bank.SEND_DELAYS)
