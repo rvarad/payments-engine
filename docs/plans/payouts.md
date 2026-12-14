@@ -1,7 +1,6 @@
 # Payouts
 
-**Status:** Draft, waiting for review. The open questions below block bricks 1, 2, 4, 7
-and 8.
+**Status:** Draft, waiting for review. The open questions below block bricks 4 and 8.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
@@ -24,34 +23,35 @@ wallet, even when the bank is slow, silent or repeats itself.
 - A limit on how many payouts one beneficiary gets.
 - Changing an encryption key. Each encrypted value records the version of the key that
   made it, so a later change can still read old values.
+- A mock bank that remembers its transfers across a restart. If it restarts while a
+  payout is open, that payout looks new to it, so the worker sends it again and the bank
+  pays it twice.
 
 ## Decisions
 
 - **Where held money waits** — in one in-flight account per business. With one shared
   account, every hold would lock the same row, so each payout would wait for every other
   business's.
+- **Keys for account numbers** — two: one encrypts, one makes the keyed hash. Each key
+  does one job, and the encryption key can change later without recomputing every hash.
+- **UPI IDs** — encrypted and masked like account numbers, because a UPI ID is often a
+  phone number.
+- **The same account added twice** — the business gets back the beneficiary it already
+  has, or a 409 if any detail differs. A business whose first reply got lost can still
+  learn the ID.
+- **A payout refused for lack of money** — not saved. Its `reference_id` then works once
+  the wallet has the money, and a refusal always means that nothing happened.
+- **Where the mock bank keeps its transfers** — in memory. Nothing in this plan restarts
+  the bank, and the demo plan can add a table if it needs one.
 
 ## Open questions
 
-- **Brick 1** — one key or two? The keyed hash can use the encryption key, or a key of its
-  own.
-- **Brick 2** — are UPI IDs encrypted and masked like account numbers? A UPI ID often
-  contains a phone number.
-- **Brick 2** — what happens when a business adds the same account twice? Either it gets
-  back the beneficiary it already has (with a 409 if any detail differs), or it always gets
-  a 409. A business whose first reply got lost has no other way to learn the ID.
 - **Brick 4** — how is the balance checked? The hold itself can be the check, because
   MySQL refuses to take a wallet below zero. Or the code reads the balance under a lock
   first, then holds.
-- **Brick 4** — is a payout that is refused for lack of money saved? If not, the same
-  `reference_id` works once the wallet has the money. If it is saved as `FAILURE`, that
-  reference is used up.
 - **Bricks 4 and 8** — does a ledger transaction link to its payout? Without a link, it
   can't be traced back to the payout. With one, MySQL can also refuse a second hold, or a
   second final move, for one payout, the way it refuses a second credit for one bank event.
-- **Brick 7** — does the mock bank keep its transfers in memory or in a table? In memory,
-  a restart forgets them. A payout that is open at that moment then looks new to the
-  bank, so the worker sends it again and the bank pays it twice.
 
 ## Slices
 
@@ -64,25 +64,31 @@ the database shows no account numbers.
 
 Encrypts and decrypts a value with AES-256-GCM, and stores each result with its key's
 version and its nonce. It also makes a keyed hash of a value, so two copies of one account
-number can be matched without decrypting either. The keys come from environment variables,
-like `BANK_CALLBACK_SECRET`. `cryptography` is already installed through PyMySQL; this
-brick adds it to `pyproject.toml` as a direct dependency.
+number can be matched without decrypting either. The two keys, one to encrypt and one for
+the hash, come from environment variables, like `BANK_CALLBACK_SECRET`. `cryptography` is
+already installed through PyMySQL; this brick adds it to `pyproject.toml` as a direct
+dependency.
 
 **DoD:** tests show that a value comes back unchanged, and that encrypting it twice gives
 two different results. A result that was changed, or made with another key, is refused.
+The same value always gets the same hash.
 
 #### 2. Beneficiaries — ⬜
 
 A migration for `beneficiaries`, `POST /v1/beneficiaries` and
 `GET /v1/beneficiaries/{id}`. A beneficiary is a bank account with an IFSC, or a UPI ID.
 An IFSC must match `^[A-Z]{4}0[A-Z0-9]{6}$`, an account number must be 9 to 18 digits,
-and a UPI ID must look like `name@bank`. Account numbers are encrypted, and replies show
-only the last 4 digits. The keyed hash is unique per business, so it finds a second copy
-of the same account. The test cleanup empties the new table.
+and a UPI ID must look like `name@bank`. Account numbers and UPI IDs are encrypted.
+Replies show only the last 4 digits of an account number, and only the last 4 characters
+before the `@` of a UPI ID, as in `XXXXXX3210@okbank`. The keyed hash is unique per
+business, so it finds a second copy of the same account. Adding it again returns the
+beneficiary that already exists, or a 409 if any detail differs. The test cleanup empties
+the new table.
 
-**DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The database
-row holds no readable account number. Another business's key gets a 404 for that ID. A
-test shows that the full number appears in no reply and no log line.
+**DoD:** a curl with Acme's key adds Riya and returns an ID and `XXXXXX6789`. The same
+curl again returns the same ID, and with another name it gets a 409. The database row
+holds no readable account number or UPI ID. Another business's key gets a 404 for that
+ID. A test shows that the full number appears in no reply and no log line.
 
 ### Slice 2 — Asking for a payout
 
@@ -114,9 +120,10 @@ in-flight account with the total of that business's unfinished payouts, and the 
 cleanup empties `payouts`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
-shows 500000. A payout for more than the balance is refused and changes nothing. So is a
-payout to another business's beneficiary. When two payouts at the same moment together
-exceed the balance, exactly one goes through.
+shows 500000. A payout for more than the balance is refused and changes nothing, and its
+`reference_id` goes through once the wallet has the money. A payout to another business's
+beneficiary is refused too. When two payouts at the same moment together exceed the
+balance, exactly one goes through.
 
 #### 5. Repeated requests — ⬜
 
@@ -148,10 +155,10 @@ as long as the bank answers.
 
 The mock bank gets `POST /transfers`, which answers `ACCEPTED` or `REJECTED`, and
 `GET /transfers/{reference}`, which answers `NOT_FOUND`, `PROCESSING`, `SUCCESS` with a
-UTR, or `FAILED` with a reason. It pays each reference once, however often it's asked. It
-sends the result callback later from a background thread, because the bank's server has
-only 4 threads and no request may wait for a callback. Test account numbers make it
-reject a transfer, or accept it and fail it later.
+UTR, or `FAILED` with a reason. It keeps its transfers in memory and pays each reference
+once, however often it's asked. It sends the result callback later from a background
+thread, because the bank's server has only 4 threads and no request may wait for a
+callback. Test account numbers make it reject a transfer, or accept it and fail it later.
 
 **DoD:** a curl sends the same transfer twice, and the bank pays it once.
 `GET /transfers/{reference}` then shows `SUCCESS` with a UTR, and shows `NOT_FOUND` for a
