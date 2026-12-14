@@ -120,9 +120,12 @@ wallet or an in-flight account below zero raises `NotEnoughMoney` and changes no
 A migration for `payouts`. It creates the whole table, including the columns that later
 bricks fill in: the UTR, the failure reason, the number of attempts and the time of the
 next attempt. The same migration gives `ledger_transactions` the payout link: a
-`payout_id` column, the stage column, the unique key and the CHECK. `ledger.post` takes a
-`payout_id`. From here on, the after-test check also compares each in-flight account with
-the total of that business's unfinished payouts, and the test cleanup empties `payouts`.
+`payout_id` column, the stage column, the unique key and the CHECK. Like the repo's other
+foreign keys, the one from `payout_id` to `payouts` has no ON DELETE or ON UPDATE action.
+MySQL refuses the CHECK if an action can rewrite `payout_id`, and a payout with money
+moves must never be deleted anyway. `ledger.post` takes a `payout_id`. From here on, the
+after-test check also compares each in-flight account with the total of that business's
+unfinished payouts, and the test cleanup empties `payouts` after `ledger_transactions`.
 
 **DoD:** the migration upgrades, downgrades and upgrades again. Tests show that MySQL
 refuses a second hold for one payout, a release after its settle while other payouts are
