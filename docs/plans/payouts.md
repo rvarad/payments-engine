@@ -69,7 +69,7 @@ None.
 **When this slice is done:** a business can save the people it pays, and a stolen copy of
 the database shows no account numbers.
 
-#### 1. Encryption — ⬜
+#### 1. Encryption — ✅ DONE 2026-12-14
 
 Encrypts and decrypts a value with AES-256-GCM, and stores each result with its key's
 version and its nonce. It also makes a keyed hash of a value, so two copies of one account
