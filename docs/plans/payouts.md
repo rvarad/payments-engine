@@ -1,8 +1,6 @@
 # Payouts
 
 **Status:** Draft, waiting for review. Three choices for bricks 2 and 4 are still open.
-This branch starts from `master`, so before brick 1 the signup and deposit branch merges,
-and this branch is rebased onto `master`.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
