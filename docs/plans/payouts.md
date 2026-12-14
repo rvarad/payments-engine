@@ -115,30 +115,35 @@ already has a business, and that business gets one too. MySQL refuses a second i
 account for the same business, and refuses a negative balance. A move that would take a
 wallet or an in-flight account below zero raises `NotEnoughMoney` and changes no balance.
 
-#### 4. Payout request — ⬜
+#### 4. Payouts table and payout link — ⬜
 
-A migration for `payouts`, and `POST /v1/payouts`. The request carries a `reference_id`, a
-`beneficiary_id`, an `amount_paise` (a whole number above zero), a `transfer_type` (IMPS,
-NEFT, RTGS or UPI) and a `purpose_message`. The migration creates the whole table,
-including the columns that later bricks fill in: the UTR, the failure reason, the number
-of attempts and the time of the next attempt. It also gives `ledger_transactions` the
-payout link: a `payout_id` column, the stage column, the unique key and the CHECK.
-`ledger.post` takes a `payout_id`. One transaction saves the payout as `QUEUED` and moves
-the money from the wallet to the in-flight account. If `ledger.post` raises
-`NotEnoughMoney`, the transaction rolls back, so the payout isn't saved either. After the
-commit, the reply is a 202 with `PENDING`. From here on, the after-test check also
-compares each in-flight account with the total of that business's unfinished payouts, and
-the test cleanup empties `payouts`.
+A migration for `payouts`. It creates the whole table, including the columns that later
+bricks fill in: the UTR, the failure reason, the number of attempts and the time of the
+next attempt. The same migration gives `ledger_transactions` the payout link: a
+`payout_id` column, the stage column, the unique key and the CHECK. `ledger.post` takes a
+`payout_id`. From here on, the after-test check also compares each in-flight account with
+the total of that business's unfinished payouts, and the test cleanup empties `payouts`.
+
+**DoD:** the migration upgrades, downgrades and upgrades again. Tests show that MySQL
+refuses a second hold for one payout, a release after its settle while other payouts are
+in flight, and a payout move without a payout ID.
+
+#### 5. Payout request — ⬜
+
+`POST /v1/payouts`. The request carries a `reference_id`, a `beneficiary_id`, an
+`amount_paise` (a whole number above zero), a `transfer_type` (IMPS, NEFT, RTGS or UPI)
+and a `purpose_message`. One transaction saves the payout as `QUEUED` and moves the money
+from the wallet to the in-flight account. If `ledger.post` raises `NotEnoughMoney`, the
+transaction rolls back, so the payout isn't saved either. After the commit, the reply is
+a 202 with `PENDING`.
 
 **DoD:** Acme has ₹10,000. A curl asks for ₹5,000 and gets a 202, and `GET /v1/wallet`
 shows 500000. A payout for more than the balance is refused and changes nothing, and its
 `reference_id` goes through once the wallet has the money. A payout to another business's
 beneficiary is refused too. When two payouts at the same moment together exceed the
-balance, exactly one goes through. Tests show that MySQL refuses a second hold for one
-payout, a release after its settle while other payouts are in flight, and a payout move
-without a payout ID.
+balance, exactly one goes through.
 
-#### 5. Repeated requests — ⬜
+#### 6. Repeated requests — ⬜
 
 The same `reference_id` with the same details returns the original payout. With different
 details it gets a 409.
@@ -146,7 +151,7 @@ details it gets a 409.
 **DoD:** the same curl twice makes one payout and one hold. With a different amount it
 gets a 409. Ten copies at the same moment make one payout, and all ten get its ID back.
 
-#### 6. Limits and payout status — ⬜
+#### 7. Limits and payout status — ⬜
 
 The limits for each transfer type: UPI up to ₹1 lakh, IMPS up to ₹5 lakh, NEFT up to
 ₹1 crore, and RTGS from ₹2 lakh up to ₹5 crore. Each limit allows its own amount, so RTGS
@@ -164,7 +169,7 @@ it is refused and holds nothing. For example, RTGS takes ₹2,00,000 and refuses
 **When this slice is done:** a payout reaches the bank and ends as `SUCCESS` or `FAILURE`,
 as long as the bank answers.
 
-#### 7. The bank's transfers — ⬜
+#### 8. The bank's transfers — ⬜
 
 The mock bank gets `POST /transfers`, which answers `ACCEPTED` or `REJECTED`, and
 `GET /transfers/{reference}`, which answers `NOT_FOUND`, `PROCESSING`, `SUCCESS` with a
@@ -177,7 +182,7 @@ callback. Test account numbers make it reject a transfer, or accept it and fail 
 `GET /transfers/{reference}` then shows `SUCCESS` with a UTR, and shows `NOT_FOUND` for a
 reference the bank never got. A transfer to the "reject" account gets `REJECTED`.
 
-#### 8. Payout results — ⬜
+#### 9. Payout results — ⬜
 
 The one function that changes a payout's status. Each change names the statuses it may
 start from, so a late or repeated one changes nothing. A final status also moves the
@@ -190,7 +195,7 @@ matches each payout's moves to its status: an unfinished payout has only its hol
 alone, and that `FAILURE` gives the wallet its money back. A second result changes
 nothing, even when it says the opposite.
 
-#### 9. Worker — ⬜
+#### 10. Worker — ⬜
 
 A new service in Compose. It takes `QUEUED` payouts that no other worker has locked, marks
 them `UNKNOWN` and commits. Only then does it call the bank. An accepted payout becomes
@@ -203,7 +208,7 @@ the "reject" account becomes `FAILURE`, and the wallet gets its money back. Test
 that the database already says `UNKNOWN` when the bank is called, and that two workers
 with 20 payouts send each one once.
 
-#### 10. Transfer result callback — ⬜
+#### 11. Transfer result callback — ⬜
 
 `POST /bank/callbacks/transfer-status`: check the signature, then record the event and
 change the payout's status in one transaction. Transfer events go into `bank_events` with
@@ -219,7 +224,7 @@ nothing.
 **When this slice is done:** every payout reaches a final status, even when the bank
 doesn't answer or a worker crashes.
 
-#### 11. Status inquiry — ⬜
+#### 12. Status inquiry — ⬜
 
 The worker asks the bank about payouts that have been `UNKNOWN` or `SUBMITTED` for more
 than about 30 seconds. It applies a final answer the way a callback would. If the bank is
