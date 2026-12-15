@@ -1,7 +1,6 @@
 # Signup and deposit
 
-**Status:** All eleven bricks are built. Slices 2 and 3 wait for review, and CI has not run
-on them yet.
+**Status:** All eleven bricks are built and merged into `master`, and CI is green.
 **Branch:** feature/signup-and-deposit
 **Started:** 2026-12-10
 

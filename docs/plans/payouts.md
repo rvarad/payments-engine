@@ -1,7 +1,7 @@
 # Payouts
 
-**Status:** All twelve bricks are built, and steps 1 to 8 of "Done when" pass on a fresh
-clone. Waiting for review. CI has not run, because the branch is not pushed yet.
+**Status:** All twelve bricks are built, and all nine steps of "Done when" pass. The
+branch is merged into `master`, and CI is green.
 **Branch:** feature/payouts
 **Started:** 2026-12-11
 
