@@ -189,10 +189,11 @@ as long as the bank answers.
 
 The mock bank gets `POST /transfers`, which answers `ACCEPTED` or `REJECTED`, and
 `GET /transfers/{reference}`, which answers `NOT_FOUND`, `PROCESSING`, `SUCCESS` with a
-UTR, or `FAILED` with a reason. It keeps its transfers in memory and pays each reference
-once, however often it's asked. It sends the result callback later from a background
-thread, because the bank's server has only 4 threads and no request may wait for a
-callback. Test account numbers make it reject a transfer, or accept it and fail it later.
+UTR, or `FAILED` or `REJECTED` with a reason. It keeps its transfers in memory and pays
+each reference once, however often it's asked. It sends the result callback later from a
+background thread, because the bank's server has only 4 threads and no request may wait
+for a callback. Test account numbers make it reject a transfer, or accept it and fail it
+later.
 
 **DoD:** a curl sends the same transfer twice, and the bank pays it once.
 `GET /transfers/{reference}` then shows `SUCCESS` with a UTR, and shows `NOT_FOUND` for a
@@ -246,12 +247,14 @@ doesn't answer or a worker crashes.
 #### 12. Status inquiry — ✅ DONE 2026-12-14
 
 The worker asks the bank about payouts that have been `UNKNOWN` or `SUBMITTED` for more
-than about 30 seconds. It applies a final answer the way a callback would. If the bank is
-still working, it waits longer before it asks again. If the bank never got the transfer,
-it sends it again under the same payout ID.
+than about 30 seconds. It applies a final answer the way a callback would, and a
+`REJECTED` like a `FAILED`: the bank refused the transfer, but its answer got lost. If the
+bank is still working, it waits longer before it asks again. If the bank never got the
+transfer, it sends it again under the same payout ID.
 
 **DoD:** tests show that a payout the bank made without answering ends as `SUCCESS` and is
-sent once, and that one the bank never got is sent again and paid once. With
+sent once, and that one the bank never got is sent again and paid once. A rejection whose
+answer got lost ends as `FAILURE`, and the wallet gets its money back. With
 `docker compose up` running, a payout to the "no answer" account ends as
 `SUCCESS` on its own. Kill the worker during a bank call and start it again: that payout
 finishes too.

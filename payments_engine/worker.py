@@ -134,7 +134,8 @@ def _inquire(engine: Engine, bank_url: str, key: bytes, payout: Row) -> None:
     with engine.begin() as conn:
         if bank_status == "SUCCESS":
             change_status(conn, payout.id, "SUCCESS", utr=answer["utr"])
-        elif bank_status == "FAILED":
+        # REJECTED: the bank refused it when it was sent, but that answer never reached us.
+        elif bank_status in ("FAILED", "REJECTED"):
             change_status(conn, payout.id, "FAILURE", reason=answer.get("reason"))
     # PROCESSING or no answer: nothing to do. The claim already set when to ask again.
     log.info("Payout %s: the bank says %s", payout.id, bank_status or "nothing")

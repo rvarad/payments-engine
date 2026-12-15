@@ -384,3 +384,23 @@ def test_a_payout_whose_worker_died_during_the_bank_call_still_finishes_and_is_p
 
     assert status(reference_id)["status"] == "SUCCESS"
     assert bank_record(engine, network, reference_id)["requests"] == 1
+
+
+def test_a_rejected_payout_whose_answer_got_lost_ends_as_failure(
+    engine, network, ask_payout, status, client, acme, monkeypatch
+):
+    reference_id = ask_payout("999999990001")
+
+    def answer_lost(url, **kwargs):
+        network.post(url, **kwargs)
+        raise httpx.ReadTimeout("no answer")
+
+    monkeypatch.setattr("httpx.post", answer_lost)
+    send_all(engine)
+    assert db_status(engine, reference_id) == "UNKNOWN"
+
+    check_all(engine)
+
+    body = status(reference_id)
+    assert (body["status"], body["data"]["failure_reason"]) == ("FAILURE", "The beneficiary bank refused the account.")
+    assert balance(client, acme) == 1_000_000
